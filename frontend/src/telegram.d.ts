@@ -14,6 +14,7 @@ interface TelegramWebApp {
     text_color?: string
   }
   colorScheme: 'light' | 'dark'
+  openInvoice(url: string, callback?: (status: 'paid' | 'cancelled' | 'failed' | 'pending') => void): void
 }
 
 interface Window {

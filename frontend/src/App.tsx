@@ -18,6 +18,7 @@ function App() {
   const [rules, setRules] = useState<Rules | null>(null)
   const [campaignId, setCampaignId] = useState<number | null>(null)
   const [error, setError] = useState('')
+  const [show5e, setShow5e] = useState(false)
 
   const openCampaign = useCallback(async (id: number | null) => {
     setCampaignId(id)
@@ -161,7 +162,7 @@ function App() {
                   abilityNames={rules?.abilities ?? {}}
                   difficultyNames={rules?.difficulties ?? {}}
                 />
-                <button className="btn" type="button" disabled title="Правила DnD 5e появятся на следующих этапах">
+                <button className="btn" type="button" onClick={() => setShow5e(true)}>
                   DnD 5e — скоро будет
                 </button>
               </div>
@@ -184,13 +185,32 @@ function App() {
         <>
           <section className="card">
             <h2 className="card-title">Дальше</h2>
-            <p>На следующих этапах: донаты.</p>
+            <p>Донаты уже работают: ⚙️ настройки → «💝 Поддержать проект» или /donate в боте.</p>
           </section>
 
-          <button className="btn" type="button" disabled title="Правила DnD 5e появятся на следующих этапах">
+          <button className="btn" type="button" onClick={() => setShow5e(true)}>
             DnD 5e — скоро будет
           </button>
         </>
+      )}
+
+      {show5e && (
+        <div className="overlay" onClick={() => setShow5e(false)}>
+          <section className="card overlay-card" onClick={(e) => e.stopPropagation()}>
+            <h2 className="card-title">🎲 DnD 5e — скоро будет</h2>
+            <p>
+              Сейчас приключение работает на упрощённой демо-системе: 6 характеристик, проверки d20,
+              бой, уровни и XP.
+            </p>
+            <p>
+              Полные правила DnD 5e — классы, заклинания, слоты ячеек, отдых и черты — появятся
+              в следующих версиях. Твои кампании сохранятся.
+            </p>
+            <button type="button" className="btn" onClick={() => setShow5e(false)}>
+              Понятно
+            </button>
+          </section>
+        </div>
       )}
     </main>
   )

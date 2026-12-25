@@ -24,6 +24,7 @@ class Settings(BaseSettings):
     data_dir: str = "data"
     static_dir: str = "frontend/dist"
     tts_monthly_char_cap: int = 300_000
+    admin_id: int = 0
     donate_card: str = ""
     donate_sbp_phone: str = ""
     donate_crypto_wallet: str = ""

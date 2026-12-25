@@ -159,6 +159,33 @@ export interface VoiceStatus {
   stt_configured: boolean
 }
 
+export interface DonateInfo {
+  stars_enabled: boolean
+  amounts: number[]
+  card: string
+  sbp_phone: string
+  crypto_wallet: string
+}
+
+export interface UsageUserRow {
+  tg_id: number
+  username: string | null
+  turns: number
+  tts_chars: number
+  stt: number
+}
+
+export interface UsageStats {
+  month: string
+  turns: number
+  tts_chars: number
+  stt: number
+  char_cap: number
+  donations_count: number
+  donations_xtr: number
+  users: UsageUserRow[]
+}
+
 export type SseEvent =
   | { type: 'delta'; text: string }
   | { type: 'card'; card: GameCard }

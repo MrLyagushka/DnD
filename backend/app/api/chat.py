@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 
 from app.api.deps import SessionDep, UserDep, get_active_campaign, get_active_character
-from app.db.models import Campaign, Character, Message
+from app.db.models import Campaign, Character, Message, UsageEvent
 from app.llm.narrator import run_turn
 from app.llm.prompts import INTRO_TEXT
 from app.llm.tools import strip_mechanics
@@ -43,6 +43,8 @@ async def turn(body: TurnRequest, request: Request, user: UserDep, session: Sess
             raise HTTPException(status_code=422, detail="пустой ход")
         text = INTRO_TEXT
     model = settings.narrator_model
+    session.add(UsageEvent(user_id=user.id, kind="turn", amount=1))
+    await session.commit()
     character_id, campaign_id = character.id, campaign.id
     sessionmaker = request.app.state.sessionmaker
 

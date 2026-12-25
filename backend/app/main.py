@@ -19,9 +19,11 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 import app.db.models  # noqa: F401  — регистрирует таблицы в Base.metadata
 from app.api.auth import AuthError, validate_init_data
 from app.api.chat import router as chat_router
+from app.api.donate import router as donate_router
 from app.api.game import router as game_router
 from app.api.settings import router as settings_router
 from app.api.slots import router as slots_router
+from app.api.usage import router as usage_router
 from app.api.voice import router as voice_router
 from app.bot.handlers import build_router
 from app.config import Settings, get_settings
@@ -50,7 +52,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if settings.bot_token:
             bot = Bot(token=settings.bot_token, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
             dispatcher = Dispatcher()
-            dispatcher.include_router(build_router(settings))
+            dispatcher.include_router(build_router(settings, app.state.sessionmaker))
             app.state.bot = bot
             app.state.dispatcher = dispatcher
         yield
@@ -70,12 +72,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(slots_router)
     app.include_router(settings_router)
     app.include_router(voice_router)
+    app.include_router(donate_router)
+    app.include_router(usage_router)
 
     @app.get("/api/health")
     async def health() -> dict:
         return {
             "status": "ok",
-            "stage": 5,
+            "stage": 6,
             "bot_configured": bool(settings.bot_token),
             "llm_configured": bool(settings.llm_api_key),
         }

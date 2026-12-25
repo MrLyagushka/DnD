@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { api, apiBlob } from './api'
+import Donate from './Donate'
+import Usage from './Usage'
 import type { UserSettings } from './types'
 
 const VOICE_LABELS: Record<string, string> = {
@@ -17,6 +19,7 @@ function Settings() {
   const [settings, setSettings] = useState<UserSettings | null>(null)
   const [error, setError] = useState('')
   const [previewing, setPreviewing] = useState(false)
+  const [showDonate, setShowDonate] = useState(false)
   const audioRef = useRef<HTMLAudioElement | null>(null)
 
   useEffect(() => {
@@ -62,11 +65,16 @@ function Settings() {
     }
   }
 
+  if (showDonate) {
+    return <Donate onBack={() => setShowDonate(false)} />
+  }
+
   if (!settings) {
     return <section className="card">{error ? <p className="status status-error">{error}</p> : <p>Загружаем настройки…</p>}</section>
   }
 
   return (
+    <>
     <section className="card">
       <h2 className="card-title">⚙️ Настройки озвучки</h2>
 
@@ -103,7 +111,12 @@ function Settings() {
 
       {error && <p className="status status-error">{error}</p>}
       <p className="sheet-hint">Озвучка платная (Yandex SpeechKit), месячный лимит символов общий. Голос и скорость применяются к новым озвучкам.</p>
+      <button type="button" className="btn" onClick={() => setShowDonate(true)}>
+        💝 Поддержать проект
+      </button>
     </section>
+    <Usage />
+    </>
   )
 }
 

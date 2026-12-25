@@ -10,7 +10,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import SessionDep, UserDep, get_user_settings
-from app.db.models import AudioCache
+from app.db.models import AudioCache, UsageEvent
 from app.voice.stt import transcribe
 from app.voice.yandex import audio_hash, cache_path, synthesize
 
@@ -60,7 +60,7 @@ async def status(request: Request, user: UserDep, session: SessionDep) -> dict:
 
 
 @router.post("/stt")
-async def stt(request: Request, file: UploadFile, user: UserDep) -> dict:
+async def stt(request: Request, file: UploadFile, user: UserDep, session: SessionDep) -> dict:
     llm = request.app.state.llm
     settings = request.app.state.settings
     if llm is None:
@@ -84,6 +84,8 @@ async def stt(request: Request, file: UploadFile, user: UserDep) -> dict:
         raise HTTPException(
             status_code=502, detail=f"распознавание не удалось (модель {settings.asr_model}): {exc}"
         ) from exc
+    session.add(UsageEvent(user_id=user.id, kind="stt", amount=1))
+    await session.commit()
     return {"text": text}
 
 
@@ -107,5 +109,6 @@ async def tts(body: TtsRequest, request: Request, user: UserDep, session: Sessio
         except Exception as exc:
             raise HTTPException(status_code=502, detail=f"озвучка не удалась (голос {voice}): {exc}") from exc
         session.add(AudioCache(hash=digest, voice=voice, chars=len(text)))
+        session.add(UsageEvent(user_id=user.id, kind="tts_chars", amount=len(text)))
         await session.commit()
     return FileResponse(path, media_type="audio/mpeg", filename=f"{digest[:12]}.mp3")
