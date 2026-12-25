@@ -27,6 +27,7 @@ export interface CharacterSheet {
   max_hp: number
   level: number
   xp: number
+  xp_to_next: number
   abilities: string[]
   inventory: string[]
 }
@@ -54,12 +55,61 @@ export type RollResponse =
   | { kind: 'check'; result: CheckResult; ability_name: string }
   | { kind: 'dice'; result: DiceResult }
 
+export interface CombatEnemy {
+  name: string
+  hp: number
+  max_hp: number
+}
+
 export type GameCard =
   | ({ kind: 'check'; ability_name: string; reason: string } & CheckResult)
   | ({ kind: 'damage'; reason: string } & DiceResult)
   | { kind: 'hp'; hp: number; max_hp: number; delta: number; reason: string }
   | { kind: 'item'; action: 'add' | 'remove'; item: string }
   | { kind: 'fact'; key: string; fact: string }
+  | { kind: 'combat_start'; enemies: CombatEnemy[]; order: string[]; reason: string }
+  | {
+      kind: 'attack'
+      target: string
+      kept: number
+      modifier: number
+      total: number
+      ac: number
+      hit: boolean
+      critical: boolean
+      fumble: boolean
+      damage: number | null
+      notation: string
+      target_hp: number
+      target_max_hp: number
+      defeated: boolean
+      combat_over: boolean
+    }
+  | {
+      kind: 'enemy_attack'
+      actor: string
+      kept: number
+      modifier: number
+      total: number
+      ac: number
+      hit: boolean
+      damage: number | null
+      hp: number
+      max_hp: number
+    }
+  | { kind: 'combat_end'; reason: string }
+  | { kind: 'death'; actor: string; hp: number; max_hp: number }
+  | {
+      kind: 'xp'
+      amount: number
+      reason: string
+      xp: number
+      level: number
+      xp_to_next: number
+      leveled_up: boolean
+      hp: number
+      max_hp: number
+    }
 
 export interface ChatMessage {
   id: number

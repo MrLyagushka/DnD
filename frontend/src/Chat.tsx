@@ -46,6 +46,60 @@ function CardView({ card }: { card: GameCard }) {
       </div>
     )
   }
+  if (card.kind === 'combat_start') {
+    return (
+      <div className="game-card">
+        ⚔️ Бой начался{card.reason ? ` — ${card.reason}` : ''}:{' '}
+        {card.enemies.map((e) => `${e.name} (${e.hp} HP)`).join(', ')}
+        <div>Инициатива: {card.order.join(' → ')}</div>
+      </div>
+    )
+  }
+  if (card.kind === 'attack') {
+    const label = card.critical ? 'Крит!' : card.fumble ? 'Провал!' : card.hit ? 'Попадание' : 'Промах'
+    return (
+      <div className="game-card">
+        🗡 Атака: {card.target}
+        <div>
+          d20 = {card.kept} {card.modifier >= 0 ? '+' : '−'} {Math.abs(card.modifier)} = <b>{card.total}</b> vs КД{' '}
+          {card.ac} <span className={card.hit ? 'status-ok' : 'status-error'}>{label}</span>
+          {card.hit && card.damage !== null && (
+            <> · урон {card.damage} → {card.defeated ? 'враг повержен!' : `${card.target_hp}/${card.target_max_hp} HP`}</>
+          )}
+        </div>
+      </div>
+    )
+  }
+  if (card.kind === 'enemy_attack') {
+    return (
+      <div className="game-card">
+        🩸 {card.actor} атакует
+        <div>
+          d20 = {card.kept} {card.modifier >= 0 ? '+' : '−'} {Math.abs(card.modifier)} = <b>{card.total}</b> vs защита{' '}
+          {card.ac} <span className={card.hit ? 'status-error' : 'status-ok'}>{card.hit ? 'Попадание' : 'Промах'}</span>
+          {card.hit && card.damage !== null && <> · урон {card.damage}</>} → HP {card.hp}/{card.max_hp}
+        </div>
+      </div>
+    )
+  }
+  if (card.kind === 'combat_end') {
+    return <div className="game-card">🏁 Бой окончен{card.reason ? ` — ${card.reason}` : ''}</div>
+  }
+  if (card.kind === 'death') {
+    return (
+      <div className="game-card">
+        💀 Поражение — откат к началу боя · HP {card.hp}/{card.max_hp}
+      </div>
+    )
+  }
+  if (card.kind === 'xp') {
+    return (
+      <div className="game-card">
+        ✨ +{card.amount} XP{card.reason ? ` — ${card.reason}` : ''} · уровень {card.level} ({card.xp}/{card.xp_to_next})
+        {card.leveled_up && <div className="status-ok">🎉 Новый уровень! Максимум HP вырос до {card.max_hp}</div>}
+      </div>
+    )
+  }
   return <div className="game-card game-card-fact">📜 {card.fact}</div>
 }
 

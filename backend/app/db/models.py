@@ -90,6 +90,18 @@ class AudioCache(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
 
 
+class Combat(Base):
+    """Active combat of a campaign: engine-side enemy state + character snapshot for death rollback."""
+
+    __tablename__ = "combats"
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    campaign_id: Mapped[int] = mapped_column(ForeignKey("campaigns.id"), unique=True, index=True)
+    state: Mapped[dict] = mapped_column(JSON)
+    snapshot: Mapped[dict] = mapped_column(JSON)
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+
+
 class WorldFact(Base):
     """A structured world-journal entry maintained by the narrator via tools."""
 

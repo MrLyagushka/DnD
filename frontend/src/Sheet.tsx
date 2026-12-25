@@ -16,7 +16,7 @@ function Sheet({ sheet, abilityNames, difficultyNames }: Props) {
       <section className="card">
         <h2 className="card-title">{sheet.name}</h2>
         <p className="sheet-meta">
-          {sheet.archetype_name} · уровень {sheet.level} · XP {sheet.xp} · сложность:{' '}
+          {sheet.archetype_name} · уровень {sheet.level} · XP {sheet.xp}/{sheet.xp_to_next} · сложность:{' '}
           {difficultyNames[sheet.difficulty] ?? sheet.difficulty}
         </p>
         <p className="hp-line">❤️ {sheet.hp} / {sheet.max_hp}</p>

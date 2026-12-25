@@ -8,7 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.game import character_sheet
-from app.db.models import Campaign, Character, Message, WorldFact
+from app.db.models import Campaign, Character, Combat, Message, WorldFact
 from app.llm.prompts import INTRO_INSTRUCTION, INTRO_TEXT, build_system_prompt
 from app.llm.tools import (
     TOOLS,
@@ -78,7 +78,10 @@ async def run_turn(
     ]
     history = await _history_messages(session, campaign.id)
     is_intro = not history and user_text == INTRO_TEXT
-    system = build_system_prompt(character_sheet(character), facts, await memory_block(session, campaign.id))
+    combat = (await session.execute(select(Combat).where(Combat.campaign_id == campaign.id))).scalar_one_or_none()
+    system = build_system_prompt(
+        character_sheet(character), facts, await memory_block(session, campaign.id), combat.state if combat else None
+    )
     user_content = INTRO_INSTRUCTION if is_intro else user_text
     messages = fit_prompt_budget(
         [{"role": "system", "content": system}, *history, {"role": "user", "content": user_content}]

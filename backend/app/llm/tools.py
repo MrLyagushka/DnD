@@ -11,9 +11,10 @@ from dataclasses import asdict
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.db.models import Campaign, Character, WorldFact
+from app.db.models import Campaign, Character, Combat, WorldFact
+from app.game.combat import award_xp, player_defense, restore_character, snapshot_character, validate_enemies
 from app.game.dice import DiceError, roll_check, roll_dice
-from app.game.rules import ABILITIES, ability_modifier
+from app.game.rules import ABILITIES, DC_SHIFT, ability_modifier
 
 TOOLS: list[dict] = [
     {
@@ -111,6 +112,106 @@ TOOLS: list[dict] = [
     {
         "type": "function",
         "function": {
+            "name": "start_combat",
+            "description": "Начать бой: код создаёт врагов с HP и бросает инициативу. Вызывай, когда начинается явная схватка. Слабый враг: hp 4–8, урон 1d4–1d6, ac 10–12, атака 2–3; сильный: hp 12–20, урон 1d8+2, ac 14–16, атака 4–5.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "enemies": {
+                        "type": "array",
+                        "minItems": 1,
+                        "maxItems": 6,
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "name": {"type": "string", "maxLength": 40},
+                                "hp": {"type": "integer", "minimum": 1, "maximum": 200},
+                                "damage": {"type": "string", "description": "Нотация урона врага, например 1d6+1"},
+                                "ac": {
+                                    "type": "integer",
+                                    "minimum": 6,
+                                    "maximum": 25,
+                                    "description": "Класс доспеха (сложность попадания), обычно 10–16",
+                                },
+                                "attack": {
+                                    "type": "integer",
+                                    "minimum": 0,
+                                    "maximum": 10,
+                                    "description": "Бонус атаки врага, обычно 2–5",
+                                },
+                            },
+                            "required": ["name", "hp", "damage"],
+                        },
+                    },
+                    "reason": {"type": "string", "description": "Из-за чего схватка, кратко"},
+                },
+                "required": ["enemies"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "player_attack",
+            "description": "Атака игрока по врагу в бою: код бросает d20+модификатор против AC врага и урон. Используй вместо roll_check+roll_damage, когда игрок атакует в бою.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "target": {"type": "string", "description": "Имя врага из списка боя"},
+                    "ability": {
+                        "type": "string",
+                        "enum": ["strength", "dexterity", "intelligence"],
+                        "description": "Чем атакует: сила (ближний бой), ловкость (дальний/скрытный), интеллект (магия)",
+                    },
+                    "damage": {"type": "string", "description": "Нотация урона оружия/заклинания, например 1d8+3"},
+                    "advantage": {"type": "boolean", "description": "Преимущество"},
+                    "disadvantage": {"type": "boolean", "description": "Помеха"},
+                },
+                "required": ["target", "damage"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "enemy_attack",
+            "description": "Ход врага в бою: код бросает его атаку против защиты игрока и урон. Вызывай для каждого живого врага после действия игрока. Если HP игрока станет 0 — код сам откатит персонажа к началу боя.",
+            "parameters": {
+                "type": "object",
+                "properties": {"enemy": {"type": "string", "description": "Имя врага"}},
+                "required": ["enemy"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "end_combat",
+            "description": "Завершить бой без победы (побег, перемирие, враги сдались). При победе бой заканчивается сам после последней атаки.",
+            "parameters": {
+                "type": "object",
+                "properties": {"reason": {"type": "string", "description": "Чем закончился бой"}},
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "award_xp",
+            "description": "Наградить игрока опытом за победу, квест или находку. Уровень повышает код (порог level*100 XP, +3 max HP за уровень). За врага 25–50 XP по опасности, за квест 50–150.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "amount": {"type": "integer", "minimum": 1, "maximum": 1000},
+                    "reason": {"type": "string", "description": "За что награда, кратко"},
+                },
+                "required": ["amount"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "update_world_fact",
             "description": "Записать/обновить факт мира в журнале: квесты, NPC, обещания, важные события. Ключ — короткий идентификатор (например npc_трактирщик), значение — 1–2 предложения.",
             "parameters": {
@@ -124,6 +225,10 @@ TOOLS: list[dict] = [
         },
     },
 ]
+
+
+async def _get_combat(session: AsyncSession, campaign_id: int) -> Combat | None:
+    return (await session.execute(select(Combat).where(Combat.campaign_id == campaign_id))).scalar_one_or_none()
 
 
 async def execute_tool(
@@ -179,6 +284,129 @@ async def execute_tool(
             data = {"item": item, "inventory": character.inventory}
             return data, {"kind": "item", "action": "add" if name == "add_item" else "remove", "item": item}
 
+        if name == "start_combat":
+            if await _get_combat(session, campaign.id) is not None:
+                return {"error": "бой уже идёт"}, None
+            enemies = validate_enemies(args.get("enemies"), character.name)
+            player_init = roll_dice("1d20").total + ability_modifier(character.stats["dexterity"])
+            inits = [(character.name, player_init)] + [(e["name"], roll_dice("1d20").total) for e in enemies]
+            order = [n for n, _ in sorted(inits, key=lambda pair: -pair[1])]
+            state = {"enemies": enemies, "order": order}
+            session.add(Combat(campaign_id=campaign.id, state=state, snapshot=snapshot_character(character)))
+            data = {
+                "enemies": [{"name": e["name"], "hp": e["hp"], "max_hp": e["max_hp"]} for e in enemies],
+                "order": order,
+                "reason": args.get("reason", ""),
+            }
+            return data, {"kind": "combat_start", **data}
+
+        if name == "player_attack":
+            combat = await _get_combat(session, campaign.id)
+            if combat is None:
+                return {"error": "нет активного боя"}, None
+            enemies = [dict(e) for e in combat.state["enemies"]]
+            target_name = str(args.get("target", "")).strip()
+            enemy = next((e for e in enemies if e["name"] == target_name and e["hp"] > 0), None)
+            if enemy is None:
+                alive = ", ".join(e["name"] for e in enemies if e["hp"] > 0)
+                return {"error": f"нет такого живого врага: {target_name} (живые: {alive})"}, None
+            ability = args.get("ability", "strength")
+            if ability not in ("strength", "dexterity", "intelligence"):
+                return {"error": f"неизвестная характеристика атаки: {ability}"}, None
+            check = roll_check(
+                ability=ability,
+                modifier=ability_modifier(character.stats[ability]),
+                dc=enemy["ac"],
+                difficulty=character.difficulty,
+                advantage=bool(args.get("advantage", False)),
+                disadvantage=bool(args.get("disadvantage", False)),
+            )
+            notation = str(args.get("damage", "1d6"))
+            damage = None
+            if check.success:
+                damage = roll_dice(notation).total * (2 if check.critical else 1)
+                enemy["hp"] = max(0, enemy["hp"] - damage)
+            # JSON-колонка не отслеживает мутации вложенных dict — переприсваиваем state целиком.
+            combat.state = {**combat.state, "enemies": enemies}
+            combat_over = all(e["hp"] <= 0 for e in enemies)
+            if combat_over:
+                await session.delete(combat)
+            data = {
+                "target": enemy["name"],
+                "kept": check.kept,
+                "modifier": check.modifier,
+                "total": check.total,
+                "ac": check.dc,
+                "hit": check.success,
+                "critical": check.critical,
+                "fumble": check.fumble,
+                "damage": damage,
+                "notation": notation,
+                "target_hp": enemy["hp"],
+                "target_max_hp": enemy["max_hp"],
+                "defeated": enemy["hp"] <= 0,
+                "combat_over": combat_over,
+            }
+            card = {"kind": "attack", **data}
+            if combat_over:
+                data["hint"] = "все враги повержены — бой окончен; вызови award_xp за победу"
+            return data, card
+
+        if name == "enemy_attack":
+            combat = await _get_combat(session, campaign.id)
+            if combat is None:
+                return {"error": "нет активного боя"}, None
+            enemy_name = str(args.get("enemy", "")).strip()
+            enemy = next((e for e in combat.state["enemies"] if e["name"] == enemy_name and e["hp"] > 0), None)
+            if enemy is None:
+                return {"error": f"нет такого живого врага: {enemy_name}"}, None
+            kept = roll_dice("1d20").total
+            defense = player_defense(character) - DC_SHIFT[character.difficulty]
+            hit = kept == 20 or (kept != 1 and kept + enemy["attack"] >= defense)
+            damage = None
+            if hit:
+                damage = roll_dice(enemy["damage"]).total * (2 if kept == 20 else 1)
+                character.hp = max(0, character.hp - damage)
+            if character.hp <= 0:
+                restore_character(character, combat.snapshot)
+                await session.delete(combat)
+                data = {
+                    "player_dead": True,
+                    "combat_over": True,
+                    "hp": character.hp,
+                    "max_hp": character.max_hp,
+                    "hint": "игрок пал; код откатил персонажа к началу боя — опиши поражение и назначь "
+                    "нарративный штраф (remove_item / update_world_fact)",
+                }
+                return data, {"kind": "death", "actor": enemy["name"], "hp": character.hp, "max_hp": character.max_hp}
+            data = {
+                "actor": enemy["name"],
+                "kept": kept,
+                "modifier": enemy["attack"],
+                "total": kept + enemy["attack"],
+                "ac": defense,
+                "hit": hit,
+                "damage": damage,
+                "hp": character.hp,
+                "max_hp": character.max_hp,
+            }
+            return data, {"kind": "enemy_attack", **data}
+
+        if name == "end_combat":
+            combat = await _get_combat(session, campaign.id)
+            if combat is None:
+                return {"error": "нет активного боя"}, None
+            await session.delete(combat)
+            reason = str(args.get("reason", "")).strip()
+            return {"ok": True, "reason": reason}, {"kind": "combat_end", "reason": reason}
+
+        if name == "award_xp":
+            amount = int(args.get("amount", 0))
+            if not 1 <= amount <= 1000:
+                return {"error": "amount: от 1 до 1000"}, None
+            data = award_xp(character, amount) | {"reason": args.get("reason", "")}
+            return data, {"kind": "xp", **data}
+
         if name == "update_world_fact":
             key = str(args.get("key", "")).strip()[:64]
             fact = str(args.get("fact", "")).strip()[:500]
@@ -222,6 +450,37 @@ def cards_summary(cards: list[dict]) -> str:
             parts.append(f"предмет {'+' if card['action'] == 'add' else '−'}{card['item']}")
         elif kind == "fact":
             parts.append(f"журнал: {card['key']}")
+        elif kind == "combat_start":
+            parts.append("бой начался: " + ", ".join(f"{e['name']} ({e['hp']} HP)" for e in card["enemies"]))
+        elif kind == "attack":
+            outcome = (
+                "крит!"
+                if card["critical"]
+                else ("провал!" if card["fumble"] else ("попадание" if card["hit"] else "промах"))
+            )
+            line = (
+                f"атака {card['target']}: d20={card['kept']}{card['modifier']:+d}={card['total']} "
+                f"vs КД {card['ac']} — {outcome}"
+            )
+            if card["damage"] is not None:
+                line += f", урон {card['damage']} → {card['target_hp']}/{card['target_max_hp']}"
+            if card["defeated"]:
+                line += " — повержен"
+            parts.append(line)
+        elif kind == "enemy_attack":
+            line = (
+                f"{card['actor']} атакует: d20={card['kept']}{card['modifier']:+d}={card['total']} "
+                f"vs защита {card['ac']} — {'попадание' if card['hit'] else 'промах'}"
+            )
+            if card["damage"] is not None:
+                line += f", урон {card['damage']}"
+            parts.append(line + f" → HP {card['hp']}/{card['max_hp']}")
+        elif kind == "combat_end":
+            parts.append("бой окончен")
+        elif kind == "death":
+            parts.append("игрок пал — откат к началу боя")
+        elif kind == "xp":
+            parts.append(f"+{card['amount']} XP → уровень {card['level']} ({card['xp']}/{card['xp_to_next']})")
     return "; ".join(parts)
 
 

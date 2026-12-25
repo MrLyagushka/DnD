@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import SessionDep, UserDep
 from app.db.models import Character, User
+from app.game.combat import xp_to_next
 from app.game.dice import DiceError, roll_check, roll_dice
 from app.game.rules import ABILITIES, ARCHETYPES, DIFFICULTIES, ability_modifier, new_character
 
@@ -51,6 +52,7 @@ def character_sheet(character: Character) -> dict:
         "max_hp": character.max_hp,
         "level": character.level,
         "xp": character.xp,
+        "xp_to_next": xp_to_next(character.level),
         "abilities": character.abilities,
         "inventory": character.inventory,
     }
