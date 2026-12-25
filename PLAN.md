@@ -70,7 +70,7 @@ Simple-DnD/
 │  └─ tests/         # pytest: движок, память, auth, API
 ├─ frontend/         # Vite + React + TS, Telegram Web App SDK, mobile-first
 │  └─ src/           # экраны: создание персонажа, чат, лист, настройки, донаты
-├─ deploy/           # Dockerfile, docker-compose.yml, Caddyfile, deploy.sh
+├─ deploy/           # Dockerfile, docker-compose.yml, Caddyfile, web/ (собранная статика)
 └─ PLAN.md
 ```
 

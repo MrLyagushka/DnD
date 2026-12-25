@@ -54,9 +54,9 @@ nix-shell -p ruff --run 'ruff check backend && ruff format --check backend'
 1. Домен: A-запись на IP сервера; порты 80/443 открыты.
 2. На сервере: docker + compose plugin, склонировать репозиторий, заполнить `.env`.
 3. Системный Caddy (уже установлен как служба): добавить блок из `deploy/Caddyfile` в `/etc/caddy/Caddyfile` (заменив домен), затем `systemctl reload caddy`. Контейнерного Caddy у нас нет — app слушает только `127.0.0.1:8001` (порт меняется через `APP_PORT` в `.env`; 8000 на VPS занят другим проектом).
-4. `bash deploy/deploy.sh` — соберёт образ, поднимет app, проверит `/api/health` и зарегистрирует webhook бота.
+4. `make deploy` — соберёт образ, поднимет app, проверит `/api/health` и зарегистрирует webhook бота (на сервере нужен `make`, например `apt install make`; nix-shell там не нужен).
 
-**Фронтенд на сервере НЕ собирается** (VPS от этого ложится): статика собирается на ноуте (`make build` → `deploy/web`) и лежит в git. После любых изменений фронта — `make build` на ноуте, закоммитить `deploy/web`, на сервере `git pull && bash deploy/deploy.sh`.
+**Фронтенд на сервере НЕ собирается** (VPS от этого ложится): статика собирается на ноуте (`make build` → `deploy/web`) и лежит в git. После любых изменений фронта — `make build` на ноуте, закоммитить `deploy/web`, на сервере `git pull && make deploy`.
 
 Бэкап: всё состояние в `data/app.db` (SQLite) — достаточно копировать этот файл.
 
