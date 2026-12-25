@@ -1,4 +1,4 @@
-"""Voice API: tap-to-talk STT and cached local Piper TTS with a monthly character cap."""
+"""Voice API: tap-to-talk STT and cached local Silero TTS with a monthly character cap."""
 
 from datetime import UTC, datetime
 from pathlib import Path

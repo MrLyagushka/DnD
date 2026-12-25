@@ -1,4 +1,4 @@
-"""Tests for stage 4 voice API: STT via provider, local Piper TTS cache and monthly cap."""
+"""Tests for stage 4 voice API: STT via provider, local Silero TTS cache and monthly cap."""
 
 import wave
 from pathlib import Path
@@ -73,7 +73,7 @@ async def test_tts_synthesizes_and_caches(tmp_path: Path, fake_synthesis: list[s
             rows = (await session.execute(select(AudioCache))).scalars().all()
         assert len(rows) == 1
         assert rows[0].chars == len("Привет, путник")
-        assert rows[0].voice == "dmitri"
+        assert rows[0].voice == "aidar"
 
 
 async def test_tts_monthly_cap(tmp_path: Path, fake_synthesis: list[str]) -> None:
@@ -83,7 +83,7 @@ async def test_tts_monthly_cap(tmp_path: Path, fake_synthesis: list[str]) -> Non
         assert fake_synthesis == []
 
         async with app.state.sessionmaker() as session:
-            session.add(AudioCache(hash="x" * 64, voice="dmitri", chars=5))
+            session.add(AudioCache(hash="x" * 64, voice="aidar", chars=5))
             await session.commit()
         status = (await client.get("/api/voice/status", headers=AUTH)).json()
         assert status["tts_enabled"] is False
@@ -97,7 +97,7 @@ async def test_voice_status_defaults(tmp_path: Path) -> None:
             "tts_enabled": True,
             "chars_used": 0,
             "char_cap": 300_000,
-            "voice": "dmitri",
+            "voice": "aidar",
             "stt_configured": True,
         }
 
@@ -107,44 +107,46 @@ async def test_synthesize_wav_and_cache(tmp_path: Path, monkeypatch: pytest.Monk
 
     def fake_render(text: str, speaker: str, model_dir: str) -> tuple[np.ndarray, int]:
         calls.append((text, speaker))
-        return np.zeros(4800, dtype=np.float32), 22_050
+        return np.zeros(4800, dtype=np.float32), 24_000
 
     monkeypatch.setattr(tts, "_render_audio", fake_render)
-    first = await tts.synthesize("Привет", "dmitri", str(tmp_path), "model-dir")
-    second = await tts.synthesize("Привет", "dmitri", str(tmp_path), "model-dir")
+    first = await tts.synthesize("Привет", "aidar", str(tmp_path), "model-dir")
+    second = await tts.synthesize("Привет", "aidar", str(tmp_path), "model-dir")
     assert first == second
-    assert calls == [("Привет", "dmitri")]
+    assert calls == [("Привет", "aidar")]
     with wave.open(str(first)) as wav:
-        assert wav.getframerate() == 22_050
+        assert wav.getframerate() == 24_000
         assert wav.getnframes() == 4800
     assert list((tmp_path / "audio").glob("*.tmp")) == []
 
 
 async def test_synthesize_failure_leaves_no_cache(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     def broken_render(text: str, speaker: str, model_dir: str) -> tuple[np.ndarray, int]:
-        raise RuntimeError("onnx failed")
+        raise RuntimeError("silero failed")
 
     monkeypatch.setattr(tts, "_render_audio", broken_render)
     with pytest.raises(RuntimeError):
-        await tts.synthesize("текст", "dmitri", str(tmp_path), "model-dir")
-    assert not cache_path(str(tmp_path), audio_hash("текст", "dmitri")).exists()
+        await tts.synthesize("текст", "aidar", str(tmp_path), "model-dir")
+    assert not cache_path(str(tmp_path), audio_hash("текст", "aidar")).exists()
     assert list((tmp_path / "audio").glob("*.tmp")) == []
 
 
 async def test_synthesize_rejects_unknown_voice(tmp_path: Path) -> None:
-    with pytest.raises(ValueError, match="неизвестный голос Piper"):
+    with pytest.raises(ValueError, match="неизвестный голос Silero"):
         await tts.synthesize("текст", "ru-RU-DmitryNeural", str(tmp_path), "model-dir")
 
 
 async def test_synthesize_empty_audio_not_cached(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    class EmptyTts:
-        sample_rate = 22_050
+    class EmptyAudio:
+        def numpy(self):
+            return np.zeros(0, dtype=np.float32)
 
-        def generate(self, text: str, sid: int, speed: float):
-            return type("Audio", (), {"samples": []})()
+    class EmptyModel:
+        def apply_tts(self, **kwargs):
+            return EmptyAudio()
 
-    monkeypatch.setattr(tts, "_get_tts", lambda model_dir: EmptyTts())
+    monkeypatch.setattr(tts, "_get_tts", lambda model_dir: EmptyModel())
     with pytest.raises(RuntimeError, match="пустое аудио"):
-        await tts.synthesize("Привет", "dmitri", str(tmp_path), "model-dir")
-    assert not cache_path(str(tmp_path), audio_hash("Привет", "dmitri")).exists()
+        await tts.synthesize("Привет", "aidar", str(tmp_path), "model-dir")
+    assert not cache_path(str(tmp_path), audio_hash("Привет", "aidar")).exists()
     assert list((tmp_path / "audio").glob("*.tmp")) == []

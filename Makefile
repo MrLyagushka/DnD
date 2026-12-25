@@ -17,8 +17,8 @@ env: ## создать .env из .env.example (существующий не т�
 	@cp -n .env.example .env
 	echo "Заполни .env: BOT_TOKEN, LLM_API_KEY, DOMAIN"
 
-venv: ## создать .venv и поставить backend[dev]
-	$(PY_SHELL) 'python -m venv .venv && .venv/bin/pip install -e "backend[dev]"'
+venv: ## создать .venv и поставить backend[dev] (torch — CPU-колесом, без CUDA)
+	$(PY_SHELL) 'python -m venv .venv && .venv/bin/pip install torch --index-url https://download.pytorch.org/whl/cpu && .venv/bin/pip install -e "backend[dev]"'
 
 test: ## pytest
 	$(PY_SHELL) '$(LIBSTD); .venv/bin/pytest backend/tests -q'
@@ -34,10 +34,10 @@ build: ## сборка фронтенда -> deploy/web (для VPS; серве�
 	rm -rf deploy/web
 	cp -r frontend/dist deploy/web
 
-tts-model: ## Piper-модель для локальной озвучки (скачивается один раз, ~21 МБ)
-	if [[ ! -d models/vits-piper-ru_RU-dmitri-medium-int8 ]]; then
-	  mkdir -p models
-	  $(PY_SHELL) "python -c 'import os, urllib.request, tarfile; urllib.request.urlretrieve(\"https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-ru_RU-dmitri-medium-int8.tar.bz2\", \"models/piper.tar.bz2\"); tarfile.open(\"models/piper.tar.bz2\").extractall(\"models\"); os.remove(\"models/piper.tar.bz2\")'"
+tts-model: ## Silero-модель для локальной озвучки (скачивается один раз, ~40 МБ)
+	if [[ ! -f models/silero/v4_ru.pt ]]; then
+	  mkdir -p models/silero
+	  $(PY_SHELL) "python -c 'import urllib.request; urllib.request.urlretrieve(\"https://models.silero.ai/models/tts/ru/v4_ru.pt\", \"models/silero/v4_ru.pt\")'"
 	fi
 
 dev-backend: tts-model ## uvicorn с reload на :8000
