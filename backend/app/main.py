@@ -68,6 +68,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.bot = None
     app.state.dispatcher = None
     app.state.llm = None
+
+    @app.middleware("http")
+    async def no_cache_index(request: Request, call_next):
+        # Telegram WebView кэширует входную страницу: без no-cache после деплоя виден старый UI.
+        response = await call_next(request)
+        if request.url.path in ("/", "/index.html"):
+            response.headers["Cache-Control"] = "no-cache"
+        return response
+
     app.include_router(game_router)
     app.include_router(chat_router)
     app.include_router(slots_router)

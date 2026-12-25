@@ -172,7 +172,7 @@ function CreateCharacter({ onCreated }: Props) {
         />
       </label>
 
-      <span className="field-label">Архетип</span>
+      <span className="field-label">{is5e ? 'Класс' : 'Архетип'}</span>
       <div className="archetype-list">
         {rules.archetypes.map((a) => (
           <button
