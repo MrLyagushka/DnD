@@ -66,7 +66,9 @@ async def stt(request: Request, file: UploadFile, user: UserDep) -> dict:
             llm, settings.asr_model, audio, file.filename or "voice.webm", file.content_type or "audio/webm"
         )
     except Exception as exc:
-        raise HTTPException(status_code=502, detail=f"распознавание не удалось: {exc}") from exc
+        raise HTTPException(
+            status_code=502, detail=f"распознавание не удалось (модель {settings.asr_model}): {exc}"
+        ) from exc
     return {"text": text}
 
 
@@ -86,7 +88,7 @@ async def tts(body: TtsRequest, request: Request, user: UserDep, session: Sessio
         try:
             await synthesize(text, voice, settings.data_dir)
         except Exception as exc:
-            raise HTTPException(status_code=502, detail=f"озвучка не удалась: {exc}") from exc
+            raise HTTPException(status_code=502, detail=f"озвучка не удалась (голос {voice}): {exc}") from exc
         session.add(AudioCache(hash=digest, voice=voice, chars=len(text)))
         await session.commit()
     return FileResponse(path, media_type="audio/mpeg", filename=f"{digest[:12]}.mp3")

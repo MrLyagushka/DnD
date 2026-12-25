@@ -199,3 +199,5 @@ def test_system_prompt_language_and_fairness() -> None:
     assert "Украинский" in prompt
     assert "НЕ подыгрывай" in prompt
     assert "этого нет" in prompt
+    assert "ЗАПРЕЩЕНЫ числа бросков" in prompt
+    assert "ОБЯЗАТЕЛЬНО вызови roll_check" in prompt

@@ -216,6 +216,9 @@ function Chat({ sheet, onSheetUpdate }: ChatProps) {
         setBusy(false)
         setStreamText('')
         setLiveCards([])
+        api<CharacterSheet>('/api/character')
+          .then(onSheetUpdate)
+          .catch(() => {})
       }
     },
     [onSheetUpdate, playMessage, scrollToEnd],
