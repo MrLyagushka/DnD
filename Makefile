@@ -24,8 +24,10 @@ lint: ## ruff check + format --check
 format: ## ruff autofix + format
 	$(RUFF_SHELL) 'ruff check --fix backend && ruff format backend'
 
-build: ## production-сборка фронтенда
+build: ## сборка фронтенда -> deploy/web (для VPS; сервер сам не собирает)
 	$(NODE_SHELL) 'cd frontend && npm install && npm run build'
+	rm -rf deploy/web
+	cp -r frontend/dist deploy/web
 
 dev-backend: ## uvicorn с reload на :8000
 	$(PY_SHELL) '$(LIBSTD); .venv/bin/uvicorn app.main:app --reload --app-dir backend'

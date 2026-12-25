@@ -19,7 +19,7 @@ nix-shell -p gnumake --run 'make env'    # .env из .env.example (сущест�
 nix-shell -p gnumake --run 'make venv'   # .venv + backend[dev]
 nix-shell -p gnumake --run 'make test'   # pytest
 nix-shell -p gnumake --run 'make lint'   # ruff check + format --check
-nix-shell -p gnumake --run 'make build'  # сборка фронтенда
+nix-shell -p gnumake --run 'make build'  # сборка фронтенда -> deploy/web (коммитится, для VPS)
 # make dev-backend / make dev-frontend — дев-серверы; make up / down / logs / deploy — docker
 ```
 
@@ -53,7 +53,9 @@ nix-shell -p ruff --run 'ruff check backend && ruff format --check backend'
 
 1. Домен: A-запись на IP сервера; порты 80/443 открыты.
 2. На сервере: docker + compose plugin, склонировать репозиторий, заполнить `.env`.
-3. `bash deploy/deploy.sh` — соберёт образы, поднимет app + Caddy (HTTPS автоматически) и зарегистрирует webhook бота.
+3. `bash deploy/deploy.sh` — соберёт образ, поднимет app + Caddy (HTTPS автоматически) и зарегистрирует webhook бота.
+
+**Фронтенд на сервере НЕ собирается** (VPS от этого ложится): статика собирается на ноуте (`make build` → `deploy/web`) и лежит в git. После любых изменений фронта — `make build` на ноуте, закоммитить `deploy/web`, на сервере `git pull && bash deploy/deploy.sh`.
 
 Бэкап: всё состояние в `data/app.db` (SQLite) — достаточно копировать этот файл.
 

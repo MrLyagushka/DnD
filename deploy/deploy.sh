@@ -18,6 +18,11 @@ if [[ -z "${BOT_TOKEN:-}" || -z "${DOMAIN:-}" || "${DOMAIN}" == "localhost" ]]; 
   exit 1
 fi
 
+if [[ ! -f web/index.html ]]; then
+  echo "Ошибка: нет deploy/web/index.html. Собери фронт на ноуте (make build) и закоммить deploy/web — сервер сам не собирает." >&2
+  exit 1
+fi
+
 docker compose up -d --build
 
 secret_args=()
