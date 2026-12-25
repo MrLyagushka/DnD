@@ -40,7 +40,8 @@ function Sheet({ sheet, abilityNames, difficultyNames, onSheetUpdate }: Props) {
       <section className="card">
         <h2 className="card-title">{sheet.name}</h2>
         <p className="sheet-meta">
-          {is5e ? sheet.class_name : sheet.archetype_name} · уровень {sheet.level} ·{' '}
+          {is5e ? sheet.class_name : sheet.archetype_name}
+          {is5e && sheet.race_name ? ` · ${sheet.race_name}` : ''} · уровень {sheet.level} ·{' '}
           {is5e ? `XP ${sheet.xp} (до следующего: ${sheet.xp_to_next})` : `XP ${sheet.xp}/${sheet.xp_to_next}`} · сложность:{' '}
           {difficultyNames[sheet.difficulty] ?? sheet.difficulty}
         </p>

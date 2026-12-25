@@ -90,6 +90,8 @@ async def run_turn(
         await memory_block(session, campaign.id),
         combat.state if combat else None,
         system=campaign.system,
+        story=campaign.story,
+        dm_secret=campaign.dm_secret,
     )
     user_content = INTRO_INSTRUCTION if is_intro else user_text
     messages = fit_prompt_budget(

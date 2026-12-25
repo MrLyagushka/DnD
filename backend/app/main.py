@@ -23,6 +23,7 @@ from app.api.donate import router as donate_router
 from app.api.game import router as game_router
 from app.api.settings import router as settings_router
 from app.api.slots import router as slots_router
+from app.api.story import router as story_router
 from app.api.usage import router as usage_router
 from app.api.voice import router as voice_router
 from app.bot.handlers import build_router
@@ -74,6 +75,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(voice_router)
     app.include_router(donate_router)
     app.include_router(usage_router)
+    app.include_router(story_router)
 
     @app.get("/api/health")
     async def health() -> dict:

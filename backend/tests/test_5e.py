@@ -10,10 +10,10 @@ from tests.test_chat import AUTH, FakeLLM, chat_client, sse_events, text_chunk
 from tests.test_combat import fixed_check, fixed_dice, tool_call
 
 
-async def create_5e(client, archetype: str = "warrior") -> dict:
+async def create_5e(client, archetype: str = "warrior", **extra) -> dict:
     response = await client.post(
         "/api/character",
-        json={"name": "Лягуш", "archetype": archetype, "backstory": "Из болота.", "system": "5e"},
+        json={"name": "Лягуш", "archetype": archetype, "backstory": "Из болота.", "system": "5e", **extra},
         headers=AUTH,
     )
     assert response.status_code == 201
@@ -61,7 +61,7 @@ async def test_skill_check_proficiency_and_prompt(tmp_path: Path, monkeypatch) -
         ]
     )
     async with chat_client(tmp_path, llm) as (client, _app):
-        await create_5e(client)
+        await create_5e(client, skills=["athletics", "intimidation"])
         response = await client.post("/api/game/turn", json={"text": "лезу на стену"}, headers=AUTH)
         events = sse_events(response.text)
         cards = [e["card"] for e in events if e["type"] == "card"]

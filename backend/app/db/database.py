@@ -59,19 +59,23 @@ def _copy_legacy(sync_conn) -> None:
     sync_conn.execute(text("DROP TABLE campaigns_legacy"))
 
 
-def _add_campaign_system(sync_conn) -> None:
+def _add_campaign_columns(sync_conn) -> None:
     """SQLite не добавляет колонки через create_all — ALTER для существующих campaigns."""
     insp = inspect(sync_conn)
     if "campaigns" in insp.get_table_names():
         columns = {c["name"] for c in insp.get_columns("campaigns")}
         if "system" not in columns:
             sync_conn.execute(text("ALTER TABLE campaigns ADD COLUMN system VARCHAR(10) NOT NULL DEFAULT 'demo'"))
+        if "story" not in columns:
+            sync_conn.execute(text("ALTER TABLE campaigns ADD COLUMN story TEXT NOT NULL DEFAULT ''"))
+        if "dm_secret" not in columns:
+            sync_conn.execute(text("ALTER TABLE campaigns ADD COLUMN dm_secret TEXT NOT NULL DEFAULT ''"))
 
 
 async def init_db(engine: AsyncEngine) -> None:
     """Create missing tables; migrate the legacy single-game schema once if detected."""
     async with engine.begin() as conn:
         await conn.run_sync(_rename_legacy)
-        await conn.run_sync(_add_campaign_system)
+        await conn.run_sync(_add_campaign_columns)
         await conn.run_sync(Base.metadata.create_all)
         await conn.run_sync(_copy_legacy)

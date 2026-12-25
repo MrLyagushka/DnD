@@ -3,7 +3,7 @@
 Всю арифметику считает код: бонус мастерства, пороги XP, ячейки заклинаний, кости хитов.
 """
 
-from app.game.rules import ability_modifier
+from app.game.rules import ABILITIES, ability_modifier
 
 SKILLS: dict[str, tuple[str, str]] = {
     "athletics": ("Атлетика", "strength"),
@@ -26,36 +26,98 @@ SKILLS: dict[str, tuple[str, str]] = {
     "persuasion": ("Убеждение", "charisma"),
 }
 
+# Списки навыков класса — SRD; при создании игрок выбирает 2 из них.
 CLASSES: dict[str, dict] = {
     "warrior": {
         "name": "Воин",
         "hit_die": 10,
         "saves": ["strength", "constitution"],
-        "skills": ["athletics", "intimidation"],
+        "skills": [
+            "acrobatics",
+            "animal_handling",
+            "athletics",
+            "history",
+            "insight",
+            "intimidation",
+            "perception",
+            "survival",
+        ],
         "casting": None,
     },
     "rogue": {
         "name": "Плут",
         "hit_die": 8,
         "saves": ["dexterity", "intelligence"],
-        "skills": ["stealth", "sleight_of_hand"],
+        "skills": [
+            "acrobatics",
+            "athletics",
+            "deception",
+            "insight",
+            "intimidation",
+            "investigation",
+            "perception",
+            "performance",
+            "persuasion",
+            "sleight_of_hand",
+            "stealth",
+        ],
         "casting": None,
     },
     "mage": {
         "name": "Волшебник",
         "hit_die": 6,
         "saves": ["intelligence", "wisdom"],
-        "skills": ["arcana", "history"],
+        "skills": ["arcana", "history", "insight", "investigation", "medicine", "religion"],
         "casting": {"ability": "intelligence", "table": "full"},
     },
     "ranger": {
         "name": "Следопыт",
         "hit_die": 10,
         "saves": ["strength", "dexterity"],
-        "skills": ["survival", "perception"],
+        "skills": [
+            "animal_handling",
+            "athletics",
+            "insight",
+            "investigation",
+            "nature",
+            "perception",
+            "stealth",
+            "survival",
+        ],
         "casting": {"ability": "wisdom", "table": "half"},
     },
 }
+
+# Стандартный массив 5e: игрок расставляет эти значения по характеристикам.
+STANDARD_ARRAY = (15, 14, 13, 12, 10, 8)
+
+RACES: dict[str, dict] = {
+    "human": {
+        "name": "Человек",
+        "bonuses": dict.fromkeys(ABILITIES, 1),
+        "description": "+1 ко всем характеристикам",
+    },
+    "elf": {"name": "Эльф", "bonuses": {"dexterity": 2}, "description": "+2 Ловкость"},
+    "dwarf": {"name": "Дворф", "bonuses": {"constitution": 2}, "description": "+2 Телосложение"},
+    "halfling": {"name": "Полурослик", "bonuses": {"dexterity": 2}, "description": "+2 Ловкость"},
+    "half_orc": {
+        "name": "Полуорк",
+        "bonuses": {"strength": 2, "constitution": 1},
+        "description": "+2 Сила, +1 Телосложение",
+    },
+    "tiefling": {
+        "name": "Тифлинг",
+        "bonuses": {"charisma": 2, "intelligence": 1},
+        "description": "+2 Харизма, +1 Интеллект",
+    },
+}
+
+
+def apply_race_bonuses(stats: dict, race: str) -> dict:
+    """Расовые бонусы к характеристикам (потолок 20)."""
+    bonuses = RACES[race]["bonuses"]
+    return {key: min(20, value + bonuses.get(key, 0)) for key, value in stats.items()}
+
 
 # Кумулятивные пороги XP 5e (индекс = уровень - 1), потолок 20.
 XP_THRESHOLDS = [
@@ -156,14 +218,16 @@ def spell_slots_max(archetype: str, level: int) -> dict[str, dict]:
     return {str(i + 1): {"max": n, "used": 0} for i, n in enumerate(counts)}
 
 
-def new_5e_state(archetype: str) -> dict:
+def new_5e_state(archetype: str, skills: list[str] | None = None, race: str = "") -> dict:
+    """Состояние 5e-персонажа; без выбора навыков — первые 2 из списка класса."""
     cls = CLASSES[archetype]
     return {
-        "skills": list(cls["skills"]),
+        "skills": list(skills) if skills is not None else list(cls["skills"][:2]),
         "saves": list(cls["saves"]),
         "hit_dice": {"die": cls["hit_die"], "spent": 0},
         "slots": spell_slots_max(archetype, 1),
         "pending_asi": 0,
+        "race": race,
     }
 
 

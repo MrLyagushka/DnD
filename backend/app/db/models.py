@@ -49,6 +49,8 @@ class Campaign(Base):
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
     name: Mapped[str] = mapped_column(String(60), default="Кампания")
     system: Mapped[str] = mapped_column(String(10), default="demo", server_default="demo")
+    story: Mapped[str] = mapped_column(Text, default="", server_default="")
+    dm_secret: Mapped[str] = mapped_column(Text, default="", server_default="")
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
 
 

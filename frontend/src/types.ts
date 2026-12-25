@@ -23,6 +23,12 @@ export interface ClassInfo {
   casting: { ability: string; table: string } | null
 }
 
+export interface RaceInfo {
+  name: string
+  bonuses: Record<string, number>
+  description: string
+}
+
 export interface Rules {
   abilities: Record<string, string>
   difficulties: Record<string, string>
@@ -30,6 +36,8 @@ export interface Rules {
   systems: Record<string, string>
   skills: { key: string; name: string; ability: string }[]
   classes: Record<string, ClassInfo>
+  standard_array: number[]
+  races: Record<string, RaceInfo>
 }
 
 export interface CharacterSheet {
@@ -50,6 +58,7 @@ export interface CharacterSheet {
   abilities: string[]
   inventory: string[]
   class_name?: string
+  race_name?: string
   proficiency_bonus?: number
   casting_ability?: string | null
   skills?: SkillInfo[]

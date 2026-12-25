@@ -10,13 +10,17 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import SessionDep, UserDep, get_active_campaign, get_active_character, set_active_campaign
 from app.api.slots import MAX_SLOTS
+from app.api.story import take_pending_secret
 from app.db.models import Campaign, Character, Character5e, User
 from app.game.combat import xp_to_next
 from app.game.dice import DiceError, roll_check, roll_dice
 from app.game.rules import ABILITIES, ARCHETYPES, DIFFICULTIES, ability_modifier, new_character
 from app.game.rules5e import (
     CLASSES,
+    RACES,
     SKILLS,
+    STANDARD_ARRAY,
+    apply_race_bonuses,
     new_5e_state,
     proficiency_bonus,
     starting_hp_5e,
@@ -34,6 +38,11 @@ class CharacterCreate(BaseModel):
     backstory: str = Field(default="", max_length=1000)
     difficulty: str = "normal"
     system: Literal["demo", "5e"] = "demo"
+    stats: dict[str, int] | None = None
+    skills: list[str] | None = None
+    race: str | None = None
+    story: str = Field(default="", max_length=4000)
+    story_title: str = Field(default="", max_length=60)
 
 
 class AsiRequest(BaseModel):
@@ -92,6 +101,9 @@ def character_sheet(character: Character, system: str = "demo", state5e: dict | 
                 "spent": state5e["hit_dice"]["spent"],
             }
             sheet["pending_asi"] = state5e["pending_asi"]
+            race = state5e.get("race", "")
+            if race:
+                sheet["race_name"] = RACES[race]["name"]
     return sheet
 
 
@@ -120,6 +132,8 @@ async def rules() -> dict:
         "systems": {"demo": "Демо (лайт)", "5e": "DnD 5e (ядро)"},
         "skills": [{"key": key, "name": name, "ability": ability} for key, (name, ability) in SKILLS.items()],
         "classes": CLASSES,
+        "standard_array": list(STANDARD_ARRAY),
+        "races": RACES,
     }
 
 
@@ -131,6 +145,20 @@ async def create_character(body: CharacterCreate, user: UserDep, session: Sessio
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     if body.system == "5e":
+        if body.stats is not None:
+            if set(body.stats) != set(ABILITIES) or sorted(body.stats.values()) != sorted(STANDARD_ARRAY):
+                raise HTTPException(
+                    status_code=422, detail="характеристики должны быть расстановкой массива 15/14/13/12/10/8"
+                )
+            fields["stats"] = dict(body.stats)
+        if body.race:
+            if body.race not in RACES:
+                raise HTTPException(status_code=422, detail=f"неизвестная раса: {body.race}")
+            fields["stats"] = apply_race_bonuses(fields["stats"], body.race)
+        if body.skills is not None:
+            allowed = CLASSES[body.archetype]["skills"]
+            if len(body.skills) != 2 or len(set(body.skills)) != 2 or not set(body.skills) <= set(allowed):
+                raise HTTPException(status_code=422, detail="выбери ровно 2 навыка из списка класса")
         start_hp = starting_hp_5e(body.archetype, fields["stats"])
         fields["hp"] = fields["max_hp"] = start_hp
     campaign = await get_active_campaign(user, session)
@@ -147,11 +175,17 @@ async def create_character(body: CharacterCreate, user: UserDep, session: Sessio
         await session.flush()
         await set_active_campaign(user, campaign.id, session)
     character = Character(campaign_id=campaign.id, **fields)
-    campaign.name = body.name
+    story = body.story.strip()
+    secret = take_pending_secret(user.id)
+    campaign.story = story
+    campaign.dm_secret = secret if story else ""
+    campaign.name = body.story_title.strip() or body.name
     session.add(character)
     await session.flush()
     if body.system == "5e":
-        session.add(Character5e(character_id=character.id, state=new_5e_state(body.archetype)))
+        session.add(
+            Character5e(character_id=character.id, state=new_5e_state(body.archetype, body.skills, body.race or ""))
+        )
     await session.commit()
     return await full_sheet(session, character, campaign)
 

@@ -74,7 +74,13 @@ FIVEE_PREFIX = "\n\n".join([_STYLE, _FIVEE_MECHANICS, _FIVEE_COMBAT, _FAIRNESS, 
 
 
 def build_system_prompt(
-    sheet: dict, facts: list[dict], memory: str = "", combat: dict | None = None, system: str = "demo"
+    sheet: dict,
+    facts: list[dict],
+    memory: str = "",
+    combat: dict | None = None,
+    system: str = "demo",
+    story: str = "",
+    dm_secret: str = "",
 ) -> str:
     """Rules prefix + character sheet + world journal + scene summaries (stable parts first)."""
     parts = [
@@ -87,6 +93,15 @@ def build_system_prompt(
         parts.append("Навыки 5e (ключ=название): " + ", ".join(f"{key}={name}" for key, (name, _) in SKILLS.items()))
     if sheet.get("backstory"):
         parts.append("Предыстория игрока (вплети в мир):\n" + sheet["backstory"])
+    if story:
+        parts.append("Завязка кампании (канон мира — веди игру по ней):\n" + story)
+    if dm_secret:
+        parts.append(
+            "Секрет мастера (знаешь ТОЛЬКО ты; игрок его НЕ знает):\n"
+            + dm_secret
+            + "\nНИКОГДА не раскрывай секрет игроку — ни прямым текстом, ни пересказом, ни намёком на его содержание. "
+            "Веди к разгадке постепенно через события, NPC и находки; раскрой только когда игрок сам дойдёт до истины."
+        )
     if facts:
         journal = "\n".join(f"- {f['key']}: {f['fact']}" for f in facts)
         parts.append("Журнал мира (помни и соблюдай):\n" + journal)
@@ -128,6 +143,16 @@ INTRO_TEXT = "(начало приключения)"
 
 INTRO_INSTRUCTION = (
     "Игрок начинает приключение. Поприветствуй его от лица рассказчика, кратко представь мир и стартовую сцену "
-    "(учти предысторию и архетип) и запиши 1–2 стартовых факта в журнал. "
+    "(учти предысторию, архетип и завязку кампании, если она есть) и запиши 1–2 стартовых факта в журнал. "
     "Не предлагай варианты действий — игрок сам решит, что делать."
+)
+
+STORY_GEN_SYSTEM = (
+    "Ты — генератор завязок DnD-кампаний. По задумке игрока придумай мир и стартовую сцену. "
+    "Ответь СТРОГО одним JSON-объектом без markdown и пояснений: "
+    '{"title": "название кампании (до 60 символов)", '
+    '"story": "завязка для игрока: мир, место, стартовая сцена и зацепка (2–4 абзаца, до 1500 символов)", '
+    '"secret": "секрет мастера: скрытая правда или поворот, который игрок не знает и должен раскрыть сам (1–3 предложения)"}. '
+    "Завязка НЕ должна раскрывать секрет и не должна противоречить задумке игрока. "
+    "Отвечай ТОЛЬКО на русском языке."
 )

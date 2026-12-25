@@ -60,12 +60,15 @@ def test_spell_slots_tables() -> None:
 
 def test_new_5e_state_presets() -> None:
     state = new_5e_state("warrior")
-    assert state["skills"] == ["athletics", "intimidation"]
+    assert state["skills"] == ["acrobatics", "animal_handling"]
     assert state["saves"] == ["strength", "constitution"]
     assert state["hit_dice"] == {"die": 10, "spent": 0}
     assert state["pending_asi"] == 0
+    assert state["race"] == ""
     assert new_5e_state("mage")["slots"] == {"1": {"max": 2, "used": 0}}
     assert set(CLASSES) == {"warrior", "rogue", "mage", "ranger"}
+    assert new_5e_state("warrior", ["athletics", "intimidation"], "elf")["skills"] == ["athletics", "intimidation"]
+    assert new_5e_state("warrior", race="elf")["race"] == "elf"
 
 
 def test_starting_hp_5e() -> None:
