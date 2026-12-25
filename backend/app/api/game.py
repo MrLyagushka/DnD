@@ -17,16 +17,23 @@ from app.game.dice import DiceError, roll_check, roll_dice
 from app.game.rules import ABILITIES, ARCHETYPES, DIFFICULTIES, ability_modifier, new_character
 from app.game.rules5e import (
     CLASSES,
+    DRAGON_ANCESTRIES,
     POINT_BUY,
     RACES,
     SKILLS,
     SPELLS,
+    SUBCLASSES,
     apply_race_bonuses,
+    default_race_plus,
     new_5e_state,
     proficiency_bonus,
+    race_traits,
     spell_pick_counts,
     starting_hp_5e,
+    subclass_features,
+    subclass_grant_level,
     valid_point_buy,
+    valid_race_plus,
     xp_to_next_5e,
 )
 
@@ -45,6 +52,9 @@ class CharacterCreate(BaseModel):
     skills: list[str] | None = None
     race: str | None = None
     spells: list[str] | None = None
+    subclass: str | None = None
+    race_plus: list[str] | None = None
+    ancestry: str | None = None
     story: str = Field(default="", max_length=4000)
     story_title: str = Field(default="", max_length=60)
 
@@ -107,7 +117,20 @@ def character_sheet(character: Character, system: str = "demo", state5e: dict | 
             sheet["pending_asi"] = state5e["pending_asi"]
             race = state5e.get("race", "")
             if race:
-                sheet["race_name"] = RACES[race]["name"]
+                ancestry = state5e.get("ancestry", "")
+                race_name = RACES[race]["name"]
+                if race == "dragonborn" and ancestry in DRAGON_ANCESTRIES:
+                    race_name += f" ({DRAGON_ANCESTRIES[ancestry][0].lower()})"
+                sheet["race_name"] = race_name
+                sheet["race_traits"] = race_traits(race, ancestry)
+            subclass = state5e.get("subclass", "")
+            if subclass in SUBCLASSES.get(character.archetype, {}):
+                sheet["subclass"] = {
+                    "key": subclass,
+                    "name": SUBCLASSES[character.archetype][subclass]["name"],
+                    "grant_level": subclass_grant_level(character.archetype, subclass),
+                    "features": subclass_features(character.archetype, subclass, character.level),
+                }
             sheet["spells"] = [
                 {"key": key, "name": SPELLS[key][0], "level": SPELLS[key][1]}
                 for key in state5e.get("spells", [])
@@ -147,6 +170,25 @@ async def rules() -> dict:
             for key, (name, level, classes) in SPELLS.items()
         },
         "races": RACES,
+        "subclasses": {
+            archetype: {
+                key: {
+                    "name": sub["name"],
+                    "grant_level": subclass_grant_level(archetype, key),
+                    "features": [
+                        {"level": level, "name": name, "description": description}
+                        for level in sorted(sub["features"])
+                        for name, description in sub["features"][level]
+                    ],
+                }
+                for key, sub in subs.items()
+            }
+            for archetype, subs in SUBCLASSES.items()
+        },
+        "dragon_ancestries": {
+            key: {"name": name, "damage": damage, "breath": breath}
+            for key, (name, damage, breath) in DRAGON_ANCESTRIES.items()
+        },
     }
 
 
@@ -165,10 +207,27 @@ async def create_character(body: CharacterCreate, user: UserDep, session: Sessio
                     detail="характеристики: покупка очков SRD — значения 8–15, бюджет 27 очков",
                 )
             fields["stats"] = dict(body.stats)
+        race_plus = body.race_plus
+        ancestry = body.ancestry or ""
+        if race_plus is not None and body.race != "half_elf":
+            raise HTTPException(status_code=422, detail="бонусы +1 на выбор доступны только полуэльфу")
+        if body.ancestry is not None and body.race != "dragonborn":
+            raise HTTPException(status_code=422, detail="драконий предок доступен только драконорождённому")
         if body.race:
             if body.race not in RACES:
                 raise HTTPException(status_code=422, detail=f"неизвестная раса: {body.race}")
-            fields["stats"] = apply_race_bonuses(fields["stats"], body.race)
+            if body.race == "half_elf":
+                if race_plus is None:
+                    race_plus = default_race_plus("half_elf")
+                elif not valid_race_plus("half_elf", race_plus):
+                    raise HTTPException(
+                        status_code=422, detail="полуэльф: выбери 2 разные характеристики кроме Харизмы для +1"
+                    )
+            if body.race == "dragonborn":
+                ancestry = body.ancestry or next(iter(DRAGON_ANCESTRIES))
+                if ancestry not in DRAGON_ANCESTRIES:
+                    raise HTTPException(status_code=422, detail=f"неизвестный драконий предок: {ancestry}")
+            fields["stats"] = apply_race_bonuses(fields["stats"], body.race, race_plus)
         if body.skills is not None:
             allowed = CLASSES[body.archetype]["skills"]
             if len(body.skills) != 2 or len(set(body.skills)) != 2 or not set(body.skills) <= set(allowed):
@@ -189,7 +248,10 @@ async def create_character(body: CharacterCreate, user: UserDep, session: Sessio
                     status_code=422,
                     detail=f"выбери {cantrips} фокуса и {spells} заклинания 1 круга из списка класса",
                 )
-        start_hp = starting_hp_5e(body.archetype, fields["stats"])
+        subclass = body.subclass or next(iter(SUBCLASSES[body.archetype]))
+        if subclass not in SUBCLASSES[body.archetype]:
+            raise HTTPException(status_code=422, detail=f"неизвестный подкласс: {subclass}")
+        start_hp = starting_hp_5e(body.archetype, fields["stats"], subclass)
         fields["hp"] = fields["max_hp"] = start_hp
     campaign = await get_active_campaign(user, session)
     if campaign is not None:
@@ -216,7 +278,15 @@ async def create_character(body: CharacterCreate, user: UserDep, session: Sessio
         session.add(
             Character5e(
                 character_id=character.id,
-                state=new_5e_state(body.archetype, body.skills, body.race or "", body.spells),
+                state=new_5e_state(
+                    body.archetype,
+                    body.skills,
+                    body.race or "",
+                    body.spells,
+                    subclass=subclass,
+                    race_plus=race_plus,
+                    ancestry=ancestry,
+                ),
             )
         )
     await session.commit()

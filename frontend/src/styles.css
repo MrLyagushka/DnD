@@ -132,15 +132,6 @@ body {
   margin-bottom: 0;
 }
 
-.soon-list {
-  margin: 0;
-  padding-left: 20px;
-}
-
-.soon-list li {
-  margin: 4px 0;
-}
-
 .status {
   font-weight: 600;
 }
@@ -202,6 +193,10 @@ body {
 .input:focus {
   outline: none;
   border-color: var(--error);
+}
+
+.inventory {
+  font-size: 0.9rem;
 }
 
 textarea.input {
@@ -288,10 +283,6 @@ textarea.input {
   font-size: 0.9rem;
   font-style: italic;
   opacity: 0.85;
-}
-
-.inventory {
-  font-size: 0.9rem;
 }
 
 @keyframes fade-in {
@@ -616,6 +607,20 @@ input[type='range'] {
 
 .skill-proficient {
   font-weight: 600;
+}
+
+.feature-list {
+  list-style: none;
+  margin: 4px 0 8px;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+  font-size: 0.85rem;
+  line-height: 1.35;
+}
+
+.feature-list li {
+  overflow-wrap: anywhere;
 }
 
 .asi-block {

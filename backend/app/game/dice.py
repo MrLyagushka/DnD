@@ -76,6 +76,7 @@ def roll_check(
     advantage: bool = False,
     disadvantage: bool = False,
     rng: random.Random | None = None,
+    crit_min: int = 20,
 ) -> CheckResult:
     """Roll a d20 ability check; difficulty shifts the DC.
 
@@ -90,6 +91,7 @@ def roll_check(
         advantage: Roll two d20, keep the higher.
         disadvantage: Roll two d20, keep the lower.
         rng: Optional Random instance for deterministic tests.
+        crit_min: Lowest natural roll counting as a critical (Champion fighter: 19/18).
 
     Returns:
         Full check result for the UI card.
@@ -109,7 +111,7 @@ def roll_check(
         kept = max(rolls) if advantage else min(rolls)
     shifted_dc = dc + DC_SHIFT[difficulty]
     total = kept + modifier
-    critical = kept == 20
+    critical = kept >= crit_min
     fumble = kept == 1
     success = critical or (not fumble and total >= shifted_dc)
     return CheckResult(

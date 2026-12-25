@@ -249,3 +249,101 @@ async def test_delete_slot_cleans_5e_state(tmp_path: Path) -> None:
         async with app.state.sessionmaker() as session:
             rows = (await session.execute(select(Character5e))).scalars().all()
         assert rows == []
+
+
+def _kept_19_check():
+    from app.game.dice import CheckResult
+
+    def check(**kwargs):
+        kept = 19
+        critical = kept >= kwargs.get("crit_min", 20)
+        return CheckResult(
+            ability=kwargs["ability"],
+            rolls=[kept],
+            kept=kept,
+            modifier=kwargs["modifier"],
+            total=kept + kwargs["modifier"],
+            dc=kwargs["dc"],
+            success=critical or kept + kwargs["modifier"] >= kwargs["dc"],
+            critical=critical,
+            fumble=False,
+        )
+
+    return check
+
+
+async def test_champion_crit_19_and_prompt(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr(tools, "roll_check", _kept_19_check())
+    monkeypatch.setattr(tools, "roll_dice", fixed_dice(4))
+    enemy = {"name": "Гоблин", "hp": 20, "damage": "1d6", "ac": 12, "attack": 2}
+    llm = FakeLLM(
+        [
+            [
+                tool_call("award_xp", {"amount": 900, "reason": "квест"}),
+                tool_call("start_combat", {"enemies": [enemy]}, index=1),
+                tool_call("player_attack", {"target": "Гоблин", "damage": "1d8"}, index=2),
+            ],
+            [text_chunk("Критический удар!")],
+        ]
+    )
+    async with chat_client(tmp_path, llm) as (client, _app):
+        await create_5e(client, "warrior", subclass="champion")
+        response = await client.post("/api/game/turn", json={"text": "бью гоблина"}, headers=AUTH)
+        cards = [e["card"] for e in sse_events(response.text) if e["type"] == "card"]
+        attack = next(c for c in cards if c["kind"] == "attack")
+        assert attack["kept"] == 19
+        assert attack["critical"] is True  # чемпион критует на 19–20 с 3 уровня
+        assert attack["damage"] == 8  # 1d8=4, удвоено критом
+        prompt = llm.calls[0]["messages"][0]["content"]
+        assert "Подкласс: Чемпион" in prompt
+        sheet = (await client.get("/api/character", headers=AUTH)).json()
+        assert [f["name"] for f in sheet["subclass"]["features"]] == ["Улучшенный крит"]
+
+
+async def test_non_champion_19_is_not_crit(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr(tools, "roll_check", _kept_19_check())
+    monkeypatch.setattr(tools, "roll_dice", fixed_dice(4))
+    enemy = {"name": "Гоблин", "hp": 20, "damage": "1d6", "ac": 12, "attack": 2}
+    llm = FakeLLM(
+        [
+            [
+                tool_call("award_xp", {"amount": 900, "reason": "квест"}),
+                tool_call("start_combat", {"enemies": [enemy]}, index=1),
+                tool_call("player_attack", {"target": "Гоблин", "damage": "1d8"}, index=2),
+            ],
+            [text_chunk("Обычный удар.")],
+        ]
+    )
+    async with chat_client(tmp_path, llm) as (client, _app):
+        await create_5e(client, "warrior", subclass="battle_master")
+        response = await client.post("/api/game/turn", json={"text": "бью гоблина"}, headers=AUTH)
+        cards = [e["card"] for e in sse_events(response.text) if e["type"] == "card"]
+        attack = next(c for c in cards if c["kind"] == "attack")
+        assert attack["kept"] == 19
+        assert attack["critical"] is False
+        assert attack["damage"] == 4
+
+
+async def test_drow_innate_cantrip_cast_and_traits_prompt(tmp_path: Path) -> None:
+    llm = FakeLLM(
+        [[tool_call("cast_spell", {"name": "Пляшущие огоньки", "level": 0})], [text_chunk("Огоньки пляшут.")]]
+    )
+    async with chat_client(tmp_path, llm) as (client, _app):
+        sheet = await create_5e(client, "warrior", race="drow")
+        assert sheet["spells"][0]["key"] == "dancing_lights"
+        response = await client.post("/api/game/turn", json={"text": "пускаю огоньки"}, headers=AUTH)
+        cards = [e["card"] for e in sse_events(response.text) if e["type"] == "card"]
+        assert cards[0]["kind"] == "spell" and cards[0]["cantrip"] is True
+        prompt = llm.calls[0]["messages"][0]["content"]
+        assert "Расовые особенности" in prompt
+        assert "Тёмное зрение 120 фт" in prompt
+
+
+async def test_draconic_sorcerer_extra_hp(tmp_path: Path) -> None:
+    async with chat_client(tmp_path, FakeLLM([])) as (client, _app):
+        sheet = await create_5e(client, "sorcerer", subclass="draconic")
+        assert sheet["hp"] == 9  # d6 + телосложение 14 (+2) + 1 драконья стойкость
+    async with chat_client(tmp_path / "wild", FakeLLM([])) as (client, _app):
+        sheet = await create_5e(client, "sorcerer", subclass="wild")
+        assert sheet["subclass"]["key"] == "wild"
+        assert sheet["hp"] == 8

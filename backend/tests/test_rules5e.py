@@ -155,3 +155,92 @@ def test_award_xp_5e_updates_slots() -> None:
     assert state["slots"] == {"1": {"max": 4, "used": 2}, "2": {"max": 2, "used": 0}}
     # потраченные ячейки не превышают новый максимум
     assert character.max_hp == 6 + (6 // 2 + 1) * 2
+
+
+def test_new_races_bonuses_and_flexible() -> None:
+    from app.game.rules5e import RACES, apply_race_bonuses, default_race_plus, valid_race_plus
+
+    assert set(RACES) == {
+        "human",
+        "elf",
+        "dwarf",
+        "halfling",
+        "half_orc",
+        "tiefling",
+        "half_elf",
+        "dragonborn",
+        "rock_gnome",
+        "forest_gnome",
+        "drow",
+    }
+    stats = dict.fromkeys(ABILITIES, 10)
+    assert apply_race_bonuses(stats, "rock_gnome")["intelligence"] == 12
+    assert apply_race_bonuses(stats, "rock_gnome")["constitution"] == 11
+    assert apply_race_bonuses(stats, "forest_gnome")["dexterity"] == 11
+    assert apply_race_bonuses(stats, "drow")["dexterity"] == 12
+    assert apply_race_bonuses(stats, "drow")["charisma"] == 11
+    assert apply_race_bonuses(stats, "dragonborn")["strength"] == 12
+    half = apply_race_bonuses(stats, "half_elf", ["constitution", "wisdom"])
+    assert half["charisma"] == 12 and half["constitution"] == 11 and half["wisdom"] == 11
+    assert half["strength"] == 10
+    default = apply_race_bonuses(stats, "half_elf")
+    assert default["strength"] == 11 and default["dexterity"] == 11 and default["charisma"] == 12
+    assert default_race_plus("half_elf") == ["strength", "dexterity"]
+    assert default_race_plus("elf") == []
+    assert valid_race_plus("half_elf", ["strength", "wisdom"])
+    assert not valid_race_plus("half_elf", ["charisma", "strength"])
+    assert not valid_race_plus("half_elf", ["strength", "strength"])
+    assert not valid_race_plus("half_elf", ["strength"])
+    assert not valid_race_plus("elf", ["strength", "wisdom"])
+
+
+def test_dragonborn_traits() -> None:
+    from app.game.rules5e import DRAGON_ANCESTRIES, race_traits
+
+    assert len(DRAGON_ANCESTRIES) == 10
+    assert race_traits("dragonborn") == []
+    traits = race_traits("dragonborn", "red")
+    assert any("2d6" in t and "огонь" in t for t in traits)
+    assert any("Сопротивление урону: огонь" in t for t in traits)
+    assert any("Тёмное зрение 120 фт" in t for t in race_traits("drow"))
+
+
+def test_subclasses_and_feature_gates() -> None:
+    from app.game.rules5e import SUBCLASSES, champion_crit_min, subclass_features, subclass_grant_level
+
+    assert set(SUBCLASSES) == set(CLASSES)
+    assert all(len(subs) == 2 for subs in SUBCLASSES.values())
+    assert subclass_grant_level("warrior", "champion") == 3
+    assert subclass_grant_level("cleric", "life") == 1
+    assert subclass_grant_level("mage", "evocation") == 2
+    assert subclass_features("warrior", "champion", 1) == []
+    assert [f["name"] for f in subclass_features("warrior", "champion", 3)] == ["Улучшенный крит"]
+    assert len(subclass_features("warrior", "champion", 20)) == 5
+    assert champion_crit_min("warrior", "champion", 1) == 20
+    assert champion_crit_min("warrior", "champion", 3) == 19
+    assert champion_crit_min("warrior", "champion", 15) == 18
+    assert champion_crit_min("warrior", "battle_master", 20) == 20
+    assert champion_crit_min("rogue", "thief", 20) == 20
+
+
+def test_innate_cantrips_and_default_subclass() -> None:
+    assert new_5e_state("warrior")["subclass"] == "champion"
+    assert new_5e_state("warrior", race="drow")["spells"] == ["dancing_lights"]
+    assert new_5e_state("mage", race="forest_gnome")["spells"][-1] == "minor_illusion"
+    assert new_5e_state("warrior", subclass="battle_master")["subclass"] == "battle_master"
+    assert new_5e_state("warrior", race="half_elf")["race_plus"] == ["strength", "dexterity"]
+    assert new_5e_state("warrior", race="half_elf", race_plus=["constitution", "wisdom"])["race_plus"] == [
+        "constitution",
+        "wisdom",
+    ]
+
+
+def test_draconic_hp_per_level() -> None:
+    stats = dict.fromkeys(ABILITIES, 10)
+    assert starting_hp_5e("sorcerer", stats, "draconic") == starting_hp_5e("sorcerer", stats) + 1
+    character = SimpleNamespace(archetype="sorcerer", stats={"constitution": 10}, level=1, xp=0, hp=7, max_hp=7)
+    state = new_5e_state("sorcerer", subclass="draconic")
+    award_xp_5e(character, state, 900)
+    assert character.level == 3
+    # d6//2+1 = 4, +1 за драконью стойкость, за каждый из 2 новых уровней
+    assert character.max_hp == 7 + 5 * 2

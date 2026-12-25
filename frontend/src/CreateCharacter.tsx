@@ -34,6 +34,9 @@ function CreateCharacter({ onCreated }: Props) {
   const [backstory, setBackstory] = useState('')
   const [difficulty, setDifficulty] = useState('normal')
   const [race, setRace] = useState('')
+  const [subclass, setSubclass] = useState('')
+  const [racePlus, setRacePlus] = useState<string[]>([])
+  const [ancestry, setAncestry] = useState('')
   const [stats, setStats] = useState<Record<string, number>>({})
   const [chosenSkills, setChosenSkills] = useState<string[]>([])
   const [chosenCantrips, setChosenCantrips] = useState<string[]>([])
@@ -62,6 +65,7 @@ function CreateCharacter({ onCreated }: Props) {
       .map(([k]) => k)
     setChosenCantrips(classCantrips.slice(0, cantrips))
     setChosenSpells(classSpells.slice(0, spells))
+    setSubclass(Object.keys(data.subclasses?.[key] ?? {})[0] ?? '')
   }
 
   useEffect(() => {
@@ -79,6 +83,19 @@ function CreateCharacter({ onCreated }: Props) {
     if (!rules) return
     setArchetype(key)
     applyClass(rules, key)
+  }
+
+  const selectRace = (key: string) => {
+    if (!rules) return
+    setRace(key)
+    const info = rules.races?.[key]
+    if (info?.flexible) {
+      const flex = info.flexible
+      setRacePlus(Object.keys(rules.abilities).filter((a) => !flex.exclude.includes(a)).slice(0, flex.count))
+    } else {
+      setRacePlus([])
+    }
+    setAncestry(info?.ancestry ? (Object.keys(rules.dragon_ancestries ?? {})[0] ?? '') : '')
   }
 
   const generate = async () => {
@@ -116,6 +133,9 @@ function CreateCharacter({ onCreated }: Props) {
         story_title: storyTitle.trim(),
       }
       if (race) payload.race = race
+      if (subclass) payload.subclass = subclass
+      if (racePlus.length > 0) payload.race_plus = racePlus
+      if (ancestry) payload.ancestry = ancestry
       if (rules?.classes?.[archetype]?.casting) payload.spells = [...chosenCantrips, ...chosenSpells]
       const sheet = await api<CharacterSheet>('/api/character', {
         method: 'POST',
@@ -150,7 +170,12 @@ function CreateCharacter({ onCreated }: Props) {
   const cost = (value: number) => pointBuy.costs[String(value)] ?? 0
   const spent = Object.values(stats).reduce((sum, v) => sum + cost(v), 0)
   const remaining = pointBuy.budget - spent
-  const raceBonuses = race ? (rules.races?.[race]?.bonuses ?? {}) : {}
+  const raceInfo = race ? rules.races?.[race] : undefined
+  const raceBonuses: Record<string, number> = { ...(raceInfo?.bonuses ?? {}) }
+  if (raceInfo?.flexible) {
+    for (const key of racePlus) raceBonuses[key] = (raceBonuses[key] ?? 0) + raceInfo.flexible.amount
+  }
+  const raceReady = !raceInfo?.flexible || racePlus.length === raceInfo.flexible.count
 
   const changeStat = (key: string, delta: number) => {
     setStats((prev) => {
@@ -215,11 +240,25 @@ function CreateCharacter({ onCreated }: Props) {
       </div>
 
       <div className="field">
+        <span className="field-label">Подкласс</span>
+        <Select
+          ariaLabel="Подкласс"
+          value={subclass}
+          onChange={setSubclass}
+          options={Object.entries(rules.subclasses?.[archetype] ?? {}).map(([key, s]) => ({
+            value: key,
+            label: s.name,
+            sub: `умения с ${s.grant_level} уровня`,
+          }))}
+        />
+      </div>
+
+      <div className="field">
         <span className="field-label">Раса</span>
         <Select
           ariaLabel="Раса"
           value={race}
-          onChange={setRace}
+          onChange={selectRace}
           options={[
             { value: '', label: '— без расы —' },
             ...Object.entries(rules.races ?? {}).map(([key, r]) => ({
@@ -230,6 +269,41 @@ function CreateCharacter({ onCreated }: Props) {
           ]}
         />
       </div>
+
+      {raceInfo?.flexible && (
+        <div className="field">
+          <span className="field-label">Полуэльф: +1 к двум характеристикам</span>
+          <div className="chat-input-row">
+            {Array.from({ length: raceInfo.flexible.count }, (_, i) => (
+              <Select
+                key={i}
+                ariaLabel={`Бонус +1 (${i + 1})`}
+                value={racePlus[i] ?? ''}
+                onChange={(value) => setRacePlus((prev) => prev.map((old, j) => (j === i ? value : old)))}
+                options={Object.entries(abilityNames)
+                  .filter(([key]) => !raceInfo.flexible!.exclude.includes(key) && key !== racePlus[1 - i])
+                  .map(([key, name]) => ({ value: key, label: name }))}
+              />
+            ))}
+          </div>
+        </div>
+      )}
+
+      {raceInfo?.ancestry && (
+        <div className="field">
+          <span className="field-label">Драконий предок (дыхание и сопротивление)</span>
+          <Select
+            ariaLabel="Драконий предок"
+            value={ancestry}
+            onChange={setAncestry}
+            options={Object.entries(rules.dragon_ancestries ?? {}).map(([key, a]) => ({
+              value: key,
+              label: a.name,
+              sub: `${a.damage} · ${a.breath}`,
+            }))}
+          />
+        </div>
+      )}
 
       <span className="field-label">Характеристики (покупка очков: 8–15)</span>
       <p className="points-left">
@@ -406,7 +480,7 @@ function CreateCharacter({ onCreated }: Props) {
       <button
         className="btn"
         type="submit"
-        disabled={busy || !name.trim() || chosenSkills.length !== 2 || !spellsReady}
+        disabled={busy || !name.trim() || chosenSkills.length !== 2 || !spellsReady || !raceReady}
       >
         {busy ? 'Создаём…' : 'Начать приключение'}
       </button>

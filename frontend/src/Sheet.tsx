@@ -49,6 +49,9 @@ function Sheet({ sheet, abilityNames, difficultyNames, onSheetUpdate }: Props) {
         {is5e && (
           <p className="sheet-meta">🎖 Бонус мастерства: {formatModifier(sheet.proficiency_bonus ?? 2)}</p>
         )}
+        {is5e && sheet.race_traits && sheet.race_traits.length > 0 && (
+          <p className="sheet-hint">🧬 {sheet.race_traits.join(' · ')}</p>
+        )}
         <p className="hp-line">❤️ {sheet.hp} / {sheet.max_hp}</p>
         <div className="stat-grid">
           {Object.entries(sheet.stats).map(([key, score]) => (
@@ -95,6 +98,20 @@ function Sheet({ sheet, abilityNames, difficultyNames, onSheetUpdate }: Props) {
               {sheet.spells.map((s) => (s.level === 0 ? `${s.name} (фокус)` : `${s.name} (ур.${s.level})`)).join(' · ')}
             </p>
           )}
+          {sheet.subclass && (
+            <>
+              <p className="sheet-meta">🎖 Подкласс: {sheet.subclass.name}</p>
+              {sheet.subclass.features.length > 0 ? (
+                <ul className="feature-list">
+                  {sheet.subclass.features.map((f) => (
+                    <li key={f.name}><b>{f.name}</b> — {f.description}</li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="sheet-hint">Умения подкласса откроются с {sheet.subclass.grant_level} уровня.</p>
+              )}
+            </>
+          )}
           {(sheet.pending_asi ?? 0) > 0 && (
             <div className="asi-block">
               <p className="status-ok">📈 Повышение характеристик: +2 к одной (осталось {sheet.pending_asi})</p>
@@ -120,11 +137,10 @@ function Sheet({ sheet, abilityNames, difficultyNames, onSheetUpdate }: Props) {
       )}
 
       <section className="card">
-        <h2 className="card-title">Способности и снаряжение</h2>
-        <ul className="soon-list">
-          {sheet.abilities.map((a) => <li key={a}>{a}</li>)}
-        </ul>
-        <p className="inventory">🎒 {sheet.inventory.join(', ')}</p>
+        <h2 className="card-title">Снаряжение</h2>
+        <p className="inventory">
+          🎒 {sheet.inventory.length > 0 ? sheet.inventory.join(', ') : 'пусто'}
+        </p>
         <p className="sheet-hint">🎲 Проверки и броски кубиков делает рассказчик в чате.</p>
       </section>
     </>

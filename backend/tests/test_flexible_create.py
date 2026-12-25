@@ -102,8 +102,13 @@ async def test_rules_exposes_point_buy_races_classes_and_spells(tmp_path: Path) 
         data = (await client.get("/api/rules")).json()
         assert data["point_buy"]["budget"] == 27
         assert data["point_buy"]["costs"]["15"] == 9 or data["point_buy"]["costs"][15] == 9
-        assert len(data["races"]) == 6
+        assert len(data["races"]) == 11
         assert data["races"]["half_orc"]["bonuses"] == {"strength": 2, "constitution": 1}
+        assert data["races"]["half_elf"]["flexible"]["count"] == 2
+        assert data["races"]["drow"]["innate_cantrip"] == "dancing_lights"
+        assert len(data["subclasses"]) == 12
+        assert data["subclasses"]["warrior"]["champion"]["grant_level"] == 3
+        assert len(data["dragon_ancestries"]) == 10
         assert len(data["classes"]) == 12
         assert len(data["classes"]["warrior"]["skills"]) == 8
         assert len(data["classes"]["rogue"]["skills"]) == 11
@@ -154,3 +159,93 @@ async def test_spell_choice_validated(tmp_path: Path) -> None:
         sheet = await create_5e(client, "ranger", spells=["hunters_mark", "cure_wounds"])
         assert {s["key"] for s in sheet["spells"]} == {"hunters_mark", "cure_wounds"}
         assert sheet["spell_slots"] == {}  # полукастер: ячейки со 2 уровня
+
+
+async def test_half_elf_flexible_bonuses(tmp_path: Path) -> None:
+    async with game_client(tmp_path) as client:
+        sheet = await create_5e(client, stats=ARRAY, race="half_elf", race_plus=["constitution", "wisdom"])
+        assert sheet["race_name"] == "Полуэльф"
+        assert sheet["stats"]["charisma"] == 10  # 8 + 2
+        assert sheet["stats"]["constitution"] == 14  # 13 + 1
+        assert sheet["stats"]["wisdom"] == 13  # 12 + 1
+        assert sheet["stats"]["strength"] == 15
+        assert any("Фейское наследие" in t for t in sheet["race_traits"])
+        for race_plus in (
+            ["charisma", "strength"],  # харизма исключена
+            ["strength", "strength"],  # дубль
+            ["strength"],  # не хватает
+            ["strength", "wisdom", "dexterity"],  # лишнее
+        ):
+            response = await client.post(
+                "/api/character",
+                json={
+                    "name": "Лягуш",
+                    "archetype": "warrior",
+                    "system": "5e",
+                    "race": "half_elf",
+                    "race_plus": race_plus,
+                },
+                headers=AUTH,
+            )
+            assert response.status_code == 422, race_plus
+        for body in (
+            {"race": "elf", "race_plus": ["strength", "wisdom"]},
+            {"race_plus": ["strength", "wisdom"]},  # без расы
+            {"ancestry": "red"},  # предок без расы
+        ):
+            response = await client.post(
+                "/api/character",
+                json={"name": "Лягуш", "archetype": "warrior", "system": "5e", **body},
+                headers=AUTH,
+            )
+            assert response.status_code == 422, body
+    async with game_client(tmp_path / "default") as client:
+        sheet = await create_5e(client, stats=ARRAY, race="half_elf")
+        assert sheet["stats"]["strength"] == 16 and sheet["stats"]["dexterity"] == 15
+
+
+async def test_dragonborn_ancestry(tmp_path: Path) -> None:
+    async with game_client(tmp_path) as client:
+        sheet = await create_5e(client, race="dragonborn", ancestry="red")
+        assert sheet["race_name"] == "Драконорождённый (красный дракон)"
+        assert any("2d6" in t for t in sheet["race_traits"])
+        assert any("Сопротивление урону: огонь" in t for t in sheet["race_traits"])
+        for body in (
+            {"race": "dragonborn", "ancestry": "pink"},
+            {"race": "elf", "ancestry": "red"},
+        ):
+            response = await client.post(
+                "/api/character",
+                json={"name": "Лягуш", "archetype": "warrior", "system": "5e", **body},
+                headers=AUTH,
+            )
+            assert response.status_code == 422, body
+    async with game_client(tmp_path / "default") as client:
+        sheet = await create_5e(client, race="dragonborn")
+        assert "чёрный дракон" in sheet["race_name"]
+
+
+async def test_subclass_choice_and_gate(tmp_path: Path) -> None:
+    async with game_client(tmp_path) as client:
+        sheet = await create_5e(client, "warrior", subclass="battle_master")
+        assert sheet["subclass"]["name"] == "Мастер боевых искусств"
+        assert sheet["subclass"]["grant_level"] == 3
+        assert sheet["subclass"]["features"] == []  # умения с 3 уровня
+        for archetype, subclass in (("warrior", "nope"), ("mage", "champion")):
+            response = await client.post(
+                "/api/character",
+                json={"name": "Лягуш", "archetype": archetype, "system": "5e", "subclass": subclass},
+                headers=AUTH,
+            )
+            assert response.status_code == 422, subclass
+    async with game_client(tmp_path / "default") as client:
+        sheet = await create_5e(client, "cleric")
+        assert sheet["subclass"]["key"] == "life"
+        assert [f["name"] for f in sheet["subclass"]["features"]] == ["Послушник жизни", "Дополнительное владение"]
+
+
+async def test_drow_innate_cantrip_for_noncaster(tmp_path: Path) -> None:
+    async with game_client(tmp_path) as client:
+        sheet = await create_5e(client, "warrior", race="drow")
+        assert sheet["spells"] == [{"key": "dancing_lights", "name": "Пляшущие огоньки", "level": 0}]
+        assert sheet["spell_slots"] == {}

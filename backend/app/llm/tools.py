@@ -15,7 +15,16 @@ from app.db.models import Campaign, Character, Character5e, Combat, WorldFact
 from app.game.combat import award_xp, player_defense, restore_character, snapshot_character, validate_enemies
 from app.game.dice import DiceError, roll_check, roll_dice
 from app.game.rules import ABILITIES, DC_SHIFT, ability_modifier
-from app.game.rules5e import CLASSES, SKILLS, SPELLS, award_xp_5e, proficiency_bonus, save_modifier, skill_modifier
+from app.game.rules5e import (
+    CLASSES,
+    SKILLS,
+    SPELLS,
+    award_xp_5e,
+    champion_crit_min,
+    proficiency_bonus,
+    save_modifier,
+    skill_modifier,
+)
 
 TOOLS: list[dict] = [
     {
@@ -335,7 +344,7 @@ _PLAYER_ATTACK_5E = {
     "type": "function",
     "function": {
         "name": "player_attack",
-        "description": "Атака игрока в бою по 5e: код бросает d20 + модификатор + бонус мастерства против AC врага и урон. Крит 20 удваивает урон.",
+        "description": "Атака игрока в бою по 5e: код бросает d20 + модификатор + бонус мастерства против AC врага и урон. Крит 20 удваивает урон (воин-чемпион: 19–20 с 3 уровня, 18–20 с 15 — код учитывает).",
         "parameters": {
             "type": "object",
             "properties": {
@@ -477,9 +486,13 @@ async def execute_tool(
                 return {"error": f"неизвестная характеристика атаки: {ability}"}, None
             modifier = ability_modifier(character.stats[ability])
             difficulty = character.difficulty
+            crit_min = 20
             if campaign.system == "5e":
                 modifier += proficiency_bonus(character.level)
                 difficulty = "normal"
+                row = await _get_5e(session, character.id)
+                if row is not None:
+                    crit_min = champion_crit_min(character.archetype, row.state.get("subclass", ""), character.level)
             check = roll_check(
                 ability=ability,
                 modifier=modifier,
@@ -487,6 +500,7 @@ async def execute_tool(
                 difficulty=difficulty,
                 advantage=bool(args.get("advantage", False)),
                 disadvantage=bool(args.get("disadvantage", False)),
+                crit_min=crit_min,
             )
             notation = str(args.get("damage", "1d6"))
             damage = None

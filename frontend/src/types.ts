@@ -27,6 +27,22 @@ export interface RaceInfo {
   name: string
   bonuses: Record<string, number>
   description: string
+  traits?: string[]
+  flexible?: { count: number; amount: number; exclude: string[] }
+  ancestry?: boolean
+  innate_cantrip?: string
+}
+
+export interface SubclassInfo {
+  name: string
+  grant_level: number
+  features: { level: number; name: string; description: string }[]
+}
+
+export interface DragonAncestry {
+  name: string
+  damage: string
+  breath: string
 }
 
 export interface SpellInfo {
@@ -52,6 +68,8 @@ export interface Rules {
   point_buy: PointBuy
   spells: Record<string, SpellInfo>
   races: Record<string, RaceInfo>
+  subclasses: Record<string, Record<string, SubclassInfo>>
+  dragon_ancestries: Record<string, DragonAncestry>
 }
 
 export interface CharacterSheet {
@@ -81,6 +99,13 @@ export interface CharacterSheet {
   hit_dice?: { die: number; total: number; spent: number }
   pending_asi?: number
   spells?: { key: string; name: string; level: number }[]
+  race_traits?: string[]
+  subclass?: {
+    key: string
+    name: string
+    grant_level: number
+    features: { name: string; description: string }[]
+  }
 }
 
 export interface CheckResult {
