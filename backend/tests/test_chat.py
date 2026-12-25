@@ -137,7 +137,7 @@ async def test_second_turn_uses_history_and_model_mode(tmp_path: Path) -> None:
         assert settings.json() == {"model_mode": "economy"}
 
         await client.post("/api/game/turn", json={"text": "Осматриваюсь"}, headers=AUTH)
-        assert llm.calls[-1]["model"] == "qwen-flash"
+        assert llm.calls[-1]["model"] == "qwen/qwen3.7-flash"
         contents = [m["content"] for m in llm.calls[-1]["messages"]]
         assert "Пролог." in contents and "Осматриваюсь" in contents
 

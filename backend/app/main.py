@@ -42,9 +42,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.state.engine = engine
         app.state.sessionmaker = async_sessionmaker(engine, expire_on_commit=False)
         app.state.llm = (
-            AsyncOpenAI(api_key=settings.dashscope_api_key, base_url=settings.llm_base_url)
-            if settings.dashscope_api_key
-            else None
+            AsyncOpenAI(api_key=settings.llm_api_key, base_url=settings.llm_base_url) if settings.llm_api_key else None
         )
         if settings.bot_token:
             bot = Bot(token=settings.bot_token, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
@@ -73,7 +71,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "status": "ok",
             "stage": 2,
             "bot_configured": bool(settings.bot_token),
-            "llm_configured": bool(settings.dashscope_api_key),
+            "llm_configured": bool(settings.llm_api_key),
         }
 
     @app.post("/api/auth")

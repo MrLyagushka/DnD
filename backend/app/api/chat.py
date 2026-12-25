@@ -60,7 +60,7 @@ async def turn(body: TurnRequest, request: Request, user: UserDep, session: Sess
     settings = request.app.state.settings
     llm = request.app.state.llm
     if llm is None:
-        raise HTTPException(status_code=503, detail="LLM не настроен: заполни DASHSCOPE_API_KEY")
+        raise HTTPException(status_code=503, detail="LLM не настроен: заполни LLM_API_KEY")
     character = await _get_character(user, session)
     campaign = await _get_or_create_campaign(user, session)
     text = body.text.strip()

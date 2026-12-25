@@ -15,7 +15,7 @@ LIBSTD = export LD_LIBRARY_PATH="$$(dirname "$$(gcc -print-file-name=libstdc++.s
 
 env: ## создать .env из .env.example (существующий не трогает)
 	@cp -n .env.example .env
-	echo "Заполни .env: BOT_TOKEN, DASHSCOPE_API_KEY, DOMAIN"
+	echo "Заполни .env: BOT_TOKEN, LLM_API_KEY, DOMAIN"
 
 venv: ## создать .venv и поставить backend[dev]
 	$(PY_SHELL) 'python -m venv .venv && .venv/bin/pip install -e "backend[dev]"'
