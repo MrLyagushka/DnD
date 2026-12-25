@@ -20,6 +20,7 @@ import app.db.models  # noqa: F401  — регистрирует таблицы 
 from app.api.auth import AuthError, validate_init_data
 from app.api.chat import router as chat_router
 from app.api.game import router as game_router
+from app.api.voice import router as voice_router
 from app.bot.handlers import build_router
 from app.config import Settings, get_settings
 from app.db.database import init_db, make_engine
@@ -64,12 +65,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.llm = None
     app.include_router(game_router)
     app.include_router(chat_router)
+    app.include_router(voice_router)
 
     @app.get("/api/health")
     async def health() -> dict:
         return {
             "status": "ok",
-            "stage": 3,
+            "stage": 4,
             "bot_configured": bool(settings.bot_token),
             "llm_configured": bool(settings.llm_api_key),
         }

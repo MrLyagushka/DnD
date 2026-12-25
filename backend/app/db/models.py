@@ -78,6 +78,18 @@ class SceneSummary(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
 
 
+class AudioCache(Base):
+    """TTS cache metadata; mp3 bytes live under data_dir/audio/<hash>.mp3."""
+
+    __tablename__ = "audio_cache"
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    voice: Mapped[str] = mapped_column(String(64))
+    chars: Mapped[int] = mapped_column(Integer)
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+
+
 class WorldFact(Base):
     """A structured world-journal entry maintained by the narrator via tools."""
 

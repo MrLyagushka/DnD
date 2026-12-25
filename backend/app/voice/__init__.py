@@ -1,1 +1,1 @@
-"""Voice input/output via Qwen TTS/ASR (later stages)."""
+"""Voice: Edge TTS synthesis with cache, provider STT."""

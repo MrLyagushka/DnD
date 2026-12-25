@@ -1,0 +1,92 @@
+"""Voice API: push-to-talk STT and cached Edge TTS with a monthly character cap."""
+
+from datetime import UTC, datetime
+
+from fastapi import APIRouter, HTTPException, Request, UploadFile
+from fastapi.responses import FileResponse
+from pydantic import BaseModel, Field
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.api.deps import SessionDep, UserDep
+from app.db.models import AudioCache
+from app.voice.stt import transcribe
+from app.voice.tts import audio_hash, cache_path, synthesize
+
+router = APIRouter(prefix="/api/voice", tags=["voice"])
+
+MAX_AUDIO_BYTES = 10 * 1024 * 1024
+MAX_TTS_CHARS = 5000
+
+
+class TtsRequest(BaseModel):
+    """Body of POST /api/voice/tts."""
+
+    text: str = Field(min_length=1, max_length=MAX_TTS_CHARS)
+
+
+def _month_start() -> datetime:
+    return datetime.now(UTC).replace(day=1, hour=0, minute=0, second=0, microsecond=0, tzinfo=None)
+
+
+async def _chars_used(session: AsyncSession) -> int:
+    return (
+        await session.execute(
+            select(func.coalesce(func.sum(AudioCache.chars), 0)).where(AudioCache.created_at >= _month_start())
+        )
+    ).scalar_one()
+
+
+@router.get("/status")
+async def status(request: Request, user: UserDep, session: SessionDep) -> dict:
+    settings = request.app.state.settings
+    used = await _chars_used(session)
+    return {
+        "tts_enabled": used < settings.tts_monthly_char_cap,
+        "chars_used": used,
+        "char_cap": settings.tts_monthly_char_cap,
+        "voice": settings.tts_model,
+        "stt_configured": request.app.state.llm is not None,
+    }
+
+
+@router.post("/stt")
+async def stt(request: Request, file: UploadFile, user: UserDep) -> dict:
+    llm = request.app.state.llm
+    settings = request.app.state.settings
+    if llm is None:
+        raise HTTPException(status_code=503, detail="STT не настроен: заполни LLM_API_KEY")
+    audio = await file.read()
+    if not audio:
+        raise HTTPException(status_code=422, detail="пустое аудио")
+    if len(audio) > MAX_AUDIO_BYTES:
+        raise HTTPException(status_code=413, detail="аудио больше 10 МБ")
+    try:
+        text = await transcribe(
+            llm, settings.asr_model, audio, file.filename or "voice.webm", file.content_type or "audio/webm"
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"распознавание не удалось: {exc}") from exc
+    return {"text": text}
+
+
+@router.post("/tts")
+async def tts(body: TtsRequest, request: Request, user: UserDep, session: SessionDep) -> FileResponse:
+    settings = request.app.state.settings
+    text = body.text.strip()
+    if not text:
+        raise HTTPException(status_code=422, detail="пустой текст")
+    voice = settings.tts_model
+    digest = audio_hash(text, voice)
+    path = cache_path(settings.data_dir, digest)
+    if not path.exists():
+        used = await _chars_used(session)
+        if used + len(text) > settings.tts_monthly_char_cap:
+            raise HTTPException(status_code=429, detail="месячный лимит озвучки исчерпан — текст без звука")
+        try:
+            await synthesize(text, voice, settings.data_dir)
+        except Exception as exc:
+            raise HTTPException(status_code=502, detail=f"озвучка не удалась: {exc}") from exc
+        session.add(AudioCache(hash=digest, voice=voice, chars=len(text)))
+        await session.commit()
+    return FileResponse(path, media_type="audio/mpeg", filename=f"{digest[:12]}.mp3")

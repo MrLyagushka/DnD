@@ -408,11 +408,63 @@ textarea.input {
   font-size: 1.1rem;
 }
 
+.chat-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
 .chat-hint {
   margin: 0;
   font-size: 0.8rem;
   opacity: 0.7;
   text-align: right;
+}
+
+.voice-auto {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.8rem;
+  opacity: 0.85;
+  white-space: nowrap;
+}
+
+.voice-play {
+  appearance: none;
+  border: 1px solid var(--accent);
+  border-radius: 10px;
+  background: transparent;
+  color: var(--text);
+  font-size: 0.8rem;
+  padding: 2px 10px;
+  margin-top: 6px;
+  cursor: pointer;
+}
+
+.mic-btn {
+  width: auto;
+  padding: 10px 14px;
+  font-size: 1.1rem;
+  touch-action: none;
+  user-select: none;
+}
+
+.mic-recording {
+  background: var(--error);
+  color: #fff;
+  animation: mic-pulse 1.2s ease-in-out infinite;
+}
+
+@keyframes mic-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.6;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -74,6 +74,14 @@ export interface HistoryResponse {
   model_mode: string
 }
 
+export interface VoiceStatus {
+  tts_enabled: boolean
+  chars_used: number
+  char_cap: number
+  voice: string
+  stt_configured: boolean
+}
+
 export type SseEvent =
   | { type: 'delta'; text: string }
   | { type: 'card'; card: GameCard }

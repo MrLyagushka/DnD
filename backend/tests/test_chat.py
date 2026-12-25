@@ -10,6 +10,7 @@ import httpx
 from fastapi import FastAPI
 
 from app.config import Settings
+from app.llm.prompts import build_system_prompt
 from app.main import create_app
 from tests.test_auth import BOT_TOKEN, base_fields, make_init_data
 
@@ -32,11 +33,24 @@ class FakeLLM:
     (memory summaries) pops one scripted summary text.
     """
 
-    def __init__(self, rounds: list[list[SimpleNamespace]], summaries: list[str] | None = None) -> None:
+    def __init__(
+        self,
+        rounds: list[list[SimpleNamespace]],
+        summaries: list[str] | None = None,
+        transcriptions: list[str] | None = None,
+    ) -> None:
         self.rounds = list(rounds)
         self.summaries = list(summaries or [])
+        self.transcriptions = list(transcriptions or [])
         self.calls: list[dict] = []
         self.chat = SimpleNamespace(completions=SimpleNamespace(create=self._create))
+        self.audio = SimpleNamespace(transcriptions=SimpleNamespace(create=self._transcribe))
+
+    async def _transcribe(self, **kwargs):
+        self.calls.append(kwargs)
+        if not self.transcriptions:
+            raise RuntimeError("FakeLLM: transcription not scripted")
+        return SimpleNamespace(text=self.transcriptions.pop(0))
 
     async def _create(self, **kwargs):
         self.calls.append(kwargs)
@@ -59,9 +73,17 @@ class FakeLLM:
 
 
 @asynccontextmanager
-async def chat_client(tmp_path: Path, llm: FakeLLM | None = None) -> AsyncIterator[tuple[httpx.AsyncClient, FastAPI]]:
+async def chat_client(
+    tmp_path: Path, llm: FakeLLM | None = None, **settings_overrides
+) -> AsyncIterator[tuple[httpx.AsyncClient, FastAPI]]:
     application = create_app(
-        Settings(_env_file=None, bot_token=BOT_TOKEN, data_dir=str(tmp_path), static_dir=str(tmp_path / "no-static"))
+        Settings(
+            _env_file=None,
+            bot_token=BOT_TOKEN,
+            data_dir=str(tmp_path),
+            static_dir=str(tmp_path / "no-static"),
+            **settings_overrides,
+        )
     )
     async with application.router.lifespan_context(application):
         application.state.llm = llm
@@ -170,3 +192,10 @@ async def test_history_empty_without_campaign(tmp_path: Path) -> None:
     async with chat_client(tmp_path, FakeLLM([])) as (client, _app):
         history = (await client.get("/api/game/history", headers=AUTH)).json()
         assert history == {"messages": [], "model_mode": "standard"}
+
+
+def test_system_prompt_language_and_fairness() -> None:
+    prompt = build_system_prompt({"difficulty": "normal"}, [])
+    assert "Украинский" in prompt
+    assert "НЕ подыгрывай" in prompt
+    assert "этого нет" in prompt

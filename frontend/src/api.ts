@@ -26,6 +26,30 @@ export async function api<T>(path: string, options: RequestInit = {}): Promise<T
   return (await res.json()) as T
 }
 
+export async function apiBlob(path: string, body: unknown): Promise<Blob> {
+  const initData = window.Telegram?.WebApp?.initData ?? ''
+  const res = await fetch(path, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `tma ${initData}` },
+    body: JSON.stringify(body),
+  })
+  if (!res.ok) {
+    const errBody = (await res.json().catch(() => null)) as { detail?: string } | null
+    throw new ApiError(res.status, errBody?.detail ?? `Ошибка ${res.status}`)
+  }
+  return res.blob()
+}
+
+export async function apiForm<T>(path: string, form: FormData): Promise<T> {
+  const initData = window.Telegram?.WebApp?.initData ?? ''
+  const res = await fetch(path, { method: 'POST', headers: { Authorization: `tma ${initData}` }, body: form })
+  if (!res.ok) {
+    const errBody = (await res.json().catch(() => null)) as { detail?: string } | null
+    throw new ApiError(res.status, errBody?.detail ?? `Ошибка ${res.status}`)
+  }
+  return (await res.json()) as T
+}
+
 export async function apiStream(path: string, body: unknown, onEvent: (event: SseEvent) => void): Promise<void> {
   const initData = window.Telegram?.WebApp?.initData ?? ''
   const res = await fetch(path, {

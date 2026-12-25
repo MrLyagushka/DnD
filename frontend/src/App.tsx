@@ -118,7 +118,7 @@ function App() {
         <>
           <section className="card">
             <h2 className="card-title">Дальше</h2>
-            <p>На следующих этапах: голос и бой.</p>
+            <p>На следующих этапах: бой и донаты.</p>
           </section>
 
           <button className="btn" type="button" disabled title="Правила DnD 5e появятся на следующих этапах">

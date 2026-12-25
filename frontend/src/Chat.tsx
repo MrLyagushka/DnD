@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { api, apiStream } from './api'
-import type { CharacterSheet, ChatMessage, GameCard, HistoryResponse } from './types'
+import { api, apiBlob, apiForm, apiStream } from './api'
+import type { CharacterSheet, ChatMessage, GameCard, HistoryResponse, VoiceStatus } from './types'
 
 const MODEL_MODES: Record<string, string> = {
   standard: 'Стандарт',
@@ -65,6 +65,103 @@ function Chat({ sheet, onSheetUpdate }: ChatProps) {
   const [error, setError] = useState('')
   const bottomRef = useRef<HTMLDivElement>(null)
   const introStarted = useRef(false)
+  const [voiceStatus, setVoiceStatus] = useState<VoiceStatus | null>(null)
+  const [autoVoice, setAutoVoice] = useState(() => localStorage.getItem('dnd-autovoice') === '1')
+  const autoVoiceRef = useRef(autoVoice)
+  const [recording, setRecording] = useState(false)
+  const [sttBusy, setSttBusy] = useState(false)
+  const [playingId, setPlayingId] = useState<number | null>(null)
+  const audioRef = useRef<HTMLAudioElement | null>(null)
+  const playingRef = useRef<number | null>(null)
+  const recorderRef = useRef<MediaRecorder | null>(null)
+  const chunksRef = useRef<Blob[]>([])
+
+  const stopAudio = useCallback(() => {
+    audioRef.current?.pause()
+    audioRef.current = null
+    playingRef.current = null
+    setPlayingId(null)
+  }, [])
+
+  const playMessage = useCallback(
+    async (id: number, text: string) => {
+      if (playingRef.current === id) {
+        stopAudio()
+        return
+      }
+      stopAudio()
+      try {
+        const blob = await apiBlob('/api/voice/tts', { text })
+        const url = URL.createObjectURL(blob)
+        const audio = new Audio(url)
+        audioRef.current = audio
+        playingRef.current = id
+        setPlayingId(id)
+        audio.onended = () => {
+          URL.revokeObjectURL(url)
+          if (playingRef.current === id) stopAudio()
+        }
+        await audio.play()
+      } catch (err) {
+        stopAudio()
+        setError(err instanceof Error ? err.message : 'Не удалось озвучить')
+      }
+    },
+    [stopAudio],
+  )
+
+  const toggleAutoVoice = () => {
+    const next = !autoVoice
+    setAutoVoice(next)
+    autoVoiceRef.current = next
+    localStorage.setItem('dnd-autovoice', next ? '1' : '0')
+    if (!next) stopAudio()
+  }
+
+  const startRecording = async () => {
+    if (busy || recording || sttBusy) return
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+      const rec = new MediaRecorder(stream)
+      chunksRef.current = []
+      rec.ondataavailable = (e) => {
+        if (e.data.size) chunksRef.current.push(e.data)
+      }
+      rec.onstop = async () => {
+        stream.getTracks().forEach((t) => t.stop())
+        setRecording(false)
+        const blob = new Blob(chunksRef.current, { type: rec.mimeType || 'audio/webm' })
+        if (!blob.size) return
+        setSttBusy(true)
+        try {
+          const form = new FormData()
+          form.append('file', blob, 'voice.webm')
+          const { text } = await apiForm<{ text: string }>('/api/voice/stt', form)
+          if (text) setInput((v) => (v ? `${v} ${text}` : text))
+        } catch (err) {
+          setError(err instanceof Error ? err.message : 'Не удалось распознать речь')
+        } finally {
+          setSttBusy(false)
+        }
+      }
+      recorderRef.current = rec
+      rec.start()
+      setRecording(true)
+    } catch {
+      setError('Микрофон недоступен — разреши доступ к микрофону')
+    }
+  }
+
+  const stopRecording = () => {
+    if (recorderRef.current?.state === 'recording') recorderRef.current.stop()
+  }
+
+  useEffect(() => {
+    api<VoiceStatus>('/api/voice/status')
+      .then(setVoiceStatus)
+      .catch(() => {})
+    return stopAudio
+  }, [stopAudio])
 
   const send = useCallback(
     async (text: string) => {
@@ -83,6 +180,8 @@ function Chat({ sheet, onSheetUpdate }: ChatProps) {
         const history = await api<HistoryResponse>('/api/game/history')
         setMessages(history.messages)
         if (streamError) setError(streamError)
+        const last = [...history.messages].reverse().find((m) => m.role === 'assistant')
+        if (!streamError && autoVoiceRef.current && last) void playMessage(last.id, last.content)
       } catch (err) {
         setError(err instanceof Error ? err.message : 'Не удалось связаться с рассказчиком')
       } finally {
@@ -91,7 +190,7 @@ function Chat({ sheet, onSheetUpdate }: ChatProps) {
         setLiveCards([])
       }
     },
-    [onSheetUpdate],
+    [onSheetUpdate, playMessage],
   )
 
   useEffect(() => {
@@ -155,6 +254,16 @@ function Chat({ sheet, onSheetUpdate }: ChatProps) {
               <CardView key={i} card={card} />
             ))}
             <p className="chat-text">{m.content}</p>
+            {m.role === 'assistant' && voiceStatus?.tts_enabled && (
+              <button
+                type="button"
+                className="voice-play"
+                onClick={() => void playMessage(m.id, m.content)}
+                title="Озвучить"
+              >
+                {playingId === m.id ? '⏹' : '▶'}
+              </button>
+            )}
           </div>
         ))}
         {busy && (streamText || liveCards.length > 0) && (
@@ -186,11 +295,38 @@ function Chat({ sheet, onSheetUpdate }: ChatProps) {
             }
           }}
         />
+        <button
+          type="button"
+          className={`btn mic-btn${recording ? ' mic-recording' : ''}`}
+          disabled={busy || sttBusy || !voiceStatus?.stt_configured}
+          onPointerDown={() => void startRecording()}
+          onPointerUp={stopRecording}
+          onPointerLeave={stopRecording}
+          onPointerCancel={stopRecording}
+          onContextMenu={(e) => e.preventDefault()}
+          title="Зажми и говори"
+        >
+          {sttBusy ? '…' : recording ? '🔴' : '🎤'}
+        </button>
         <button className="btn chat-send" type="button" disabled={busy || !input.trim()} onClick={submit}>
           ➤
         </button>
       </div>
-      <p className="chat-hint">HP: {sheet.hp}/{sheet.max_hp} · {sheet.name}</p>
+      <div className="chat-footer">
+        <label className="voice-auto">
+          <input
+            type="checkbox"
+            checked={autoVoice}
+            onChange={toggleAutoVoice}
+            disabled={!voiceStatus?.tts_enabled}
+          />
+          🔊 озвучивать всё
+        </label>
+        <p className="chat-hint">
+          {voiceStatus && !voiceStatus.tts_enabled ? 'лимит озвучки исчерпан · ' : ''}HP: {sheet.hp}/{sheet.max_hp} ·{' '}
+          {sheet.name}
+        </p>
+      </div>
     </section>
   )
 }
