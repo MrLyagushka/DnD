@@ -94,10 +94,10 @@ async def test_cast_spell_slots_cantrip_and_exhaustion(tmp_path: Path) -> None:
     llm = FakeLLM(
         [
             [
-                tool_call("cast_spell", {"name": "Огненная стрела", "level": 1}),
+                tool_call("cast_spell", {"name": "Волшебная стрела", "level": 1}),
                 tool_call("cast_spell", {"name": "Щит", "level": 1}, index=1),
-                tool_call("cast_spell", {"name": "Огненная стрела", "level": 1}, index=2),
-                tool_call("cast_spell", {"name": "Фокус", "level": 0}, index=3),
+                tool_call("cast_spell", {"name": "Волшебная стрела", "level": 1}, index=2),
+                tool_call("cast_spell", {"name": "Огненный снаряд", "level": 0}, index=3),
             ],
             [text_chunk("Магия иссякла.")],
         ]
@@ -113,6 +113,56 @@ async def test_cast_spell_slots_cantrip_and_exhaustion(tmp_path: Path) -> None:
         assert spells[2]["cantrip"] is True
         sheet = (await client.get("/api/character", headers=AUTH)).json()
         assert sheet["spell_slots"]["1"]["used"] == 2
+
+
+async def test_cast_unknown_spell_rejected(tmp_path: Path) -> None:
+    llm = FakeLLM(
+        [
+            [
+                tool_call("cast_spell", {"name": "Метеоритный дождь", "level": 1}),
+                tool_call("cast_spell", {"name": "Огненный снаряд", "level": 1}, index=1),
+            ],
+            [text_chunk("Магия не слушается.")],
+        ]
+    )
+    async with chat_client(tmp_path, llm) as (client, _app):
+        await create_5e(client, "mage")
+        response = await client.post("/api/game/turn", json={"text": "кастую"}, headers=AUTH)
+        assert not [e for e in sse_events(response.text) if e["type"] == "card"]
+        sheet = (await client.get("/api/character", headers=AUTH)).json()
+        assert sheet["spell_slots"]["1"]["used"] == 0
+        assert {s["key"] for s in sheet["spells"]} == {"fire_bolt", "ray_of_frost", "magic_missile", "shield"}
+        prompt = llm.calls[0]["messages"][0]["content"]
+        assert "Заклинания игрока" in prompt
+        assert "Волшебная стрела (круг 1)" in prompt
+
+
+async def test_warlock_pact_slots_and_short_rest(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr(tools, "roll_dice", fixed_dice(3))
+    llm = FakeLLM(
+        [
+            [
+                tool_call("cast_spell", {"name": "Сглаз", "level": 1}),
+                tool_call("cast_spell", {"name": "Мистический заряд", "level": 0}, index=1),
+                tool_call("short_rest", {"hit_dice": 0}, index=2),
+                tool_call("cast_spell", {"name": "Сглаз", "level": 1}, index=3),
+            ],
+            [text_chunk("Покровитель доволен.")],
+        ]
+    )
+    async with chat_client(tmp_path, llm) as (client, _app):
+        sheet = await create_5e(client, "warlock", spells=["eldritch_blast", "mage_hand", "hex", "witch_bolt"])
+        assert sheet["class_name"] == "Колдун"
+        assert sheet["spell_slots"] == {"1": {"max": 1, "used": 0}}
+        response = await client.post("/api/game/turn", json={"text": "колдую и отдыхаю"}, headers=AUTH)
+        cards = [e["card"] for e in sse_events(response.text) if e["type"] == "card"]
+        spells = [c for c in cards if c["kind"] == "spell"]
+        assert len(spells) == 3  # после короткого отдыха ячейка договора восстановилась
+        assert spells[0]["slots_left"] == 0
+        assert spells[1]["cantrip"] is True
+        assert spells[2]["slots_left"] == 0
+        sheet = (await client.get("/api/character", headers=AUTH)).json()
+        assert sheet["spell_slots"]["1"]["used"] == 1
 
 
 async def test_rests_restore_hp_and_dice(tmp_path: Path, monkeypatch) -> None:

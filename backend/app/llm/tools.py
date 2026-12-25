@@ -15,7 +15,7 @@ from app.db.models import Campaign, Character, Character5e, Combat, WorldFact
 from app.game.combat import award_xp, player_defense, restore_character, snapshot_character, validate_enemies
 from app.game.dice import DiceError, roll_check, roll_dice
 from app.game.rules import ABILITIES, DC_SHIFT, ability_modifier
-from app.game.rules5e import SKILLS, award_xp_5e, proficiency_bonus, save_modifier, skill_modifier
+from app.game.rules5e import CLASSES, SKILLS, SPELLS, award_xp_5e, proficiency_bonus, save_modifier, skill_modifier
 
 TOOLS: list[dict] = [
     {
@@ -631,6 +631,18 @@ async def execute_tool(
             level = int(args.get("level", 0))
             if not spell or not 0 <= level <= 9:
                 return {"error": "нужны name и level 0–9"}, None
+            known = row.state.get("spells")
+            if known is not None:
+                names = {SPELLS[key][0].casefold(): key for key in known if key in SPELLS}
+                key = names.get(spell.casefold())
+                if key is None:
+                    available = ", ".join(SPELLS[k][0] for k in known if k in SPELLS)
+                    return {"error": f"заклинание «{spell}» не выучено; доступно: {available}"}, None
+                true_level = SPELLS[key][1]
+                if level < true_level or (true_level == 0 and level != 0):
+                    return {
+                        "error": f"«{spell}» — круг {true_level}, укажи level {true_level} (или выше для ячейки)"
+                    }, None
             if level == 0:
                 data = {"name": spell, "level": 0, "cantrip": True}
                 return data, {"kind": "spell", **data}
@@ -657,7 +669,11 @@ async def execute_tool(
                 con = ability_modifier(character.stats["constitution"])
                 healed = sum(max(1, roll_dice(f"1d{hd['die']}").total + con) for _ in range(n))
                 character.hp = min(character.max_hp, character.hp + healed)
-                row.state = {**row.state, "hit_dice": {**hd, "spent": hd["spent"] + n}}
+                new_state = {**row.state, "hit_dice": {**hd, "spent": hd["spent"] + n}}
+                casting = CLASSES[character.archetype]["casting"]
+                if casting and casting["table"] == "pact":
+                    new_state["slots"] = {k: {**v, "used": 0} for k, v in row.state["slots"].items()}
+                row.state = new_state
                 data = {
                     "rest": "short",
                     "healed": healed,

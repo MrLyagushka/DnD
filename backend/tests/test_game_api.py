@@ -30,7 +30,7 @@ async def test_rules_is_public(tmp_path: Path) -> None:
         response = await client.get("/api/rules")
     assert response.status_code == 200
     data = response.json()
-    assert len(data["archetypes"]) == 4
+    assert len(data["archetypes"]) == 12
     assert data["abilities"]["strength"] == "Сила"
     assert set(data["difficulties"]) == {"easy", "normal", "hard"}
 
@@ -104,5 +104,5 @@ async def test_invalid_roll_params(tmp_path: Path) -> None:
 
 async def test_invalid_character_creation(tmp_path: Path) -> None:
     async with game_client(tmp_path) as client:
-        response = await client.post("/api/character", json={"name": "Тест", "archetype": "bard"}, headers=AUTH)
+        response = await client.post("/api/character", json={"name": "Тест", "archetype": "titan"}, headers=AUTH)
         assert response.status_code == 422

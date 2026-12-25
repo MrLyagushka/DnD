@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { api } from './api'
+import Select from './Select'
 import type { CharacterSheet, Rules } from './types'
 
 interface Props {
@@ -11,12 +12,14 @@ const SUGGESTED: Record<string, Record<string, number>> = {
   rogue: { dexterity: 15, charisma: 14, constitution: 13, intelligence: 12, wisdom: 10, strength: 8 },
   mage: { intelligence: 15, wisdom: 14, constitution: 13, dexterity: 12, charisma: 10, strength: 8 },
   ranger: { dexterity: 15, wisdom: 14, constitution: 13, strength: 12, intelligence: 10, charisma: 8 },
-}
-
-function suggestedArray(archetype: string, abilities: string[], array: number[]): Record<string, number> {
-  const preset = SUGGESTED[archetype]
-  if (preset) return { ...preset }
-  return Object.fromEntries(abilities.map((key, i) => [key, array[i] ?? 10]))
+  barbarian: { strength: 15, constitution: 14, dexterity: 13, wisdom: 12, charisma: 10, intelligence: 8 },
+  bard: { charisma: 15, dexterity: 14, constitution: 13, intelligence: 12, wisdom: 10, strength: 8 },
+  cleric: { wisdom: 15, constitution: 14, strength: 13, charisma: 12, dexterity: 10, intelligence: 8 },
+  druid: { wisdom: 15, constitution: 14, dexterity: 13, intelligence: 12, charisma: 10, strength: 8 },
+  monk: { dexterity: 15, wisdom: 14, constitution: 13, strength: 12, intelligence: 10, charisma: 8 },
+  paladin: { strength: 15, charisma: 14, constitution: 13, wisdom: 12, dexterity: 10, intelligence: 8 },
+  sorcerer: { charisma: 15, constitution: 14, dexterity: 13, wisdom: 12, intelligence: 10, strength: 8 },
+  warlock: { charisma: 15, constitution: 14, dexterity: 13, wisdom: 12, intelligence: 10, strength: 8 },
 }
 
 function formatMod(value: number): string {
@@ -30,10 +33,11 @@ function CreateCharacter({ onCreated }: Props) {
   const [archetype, setArchetype] = useState('')
   const [backstory, setBackstory] = useState('')
   const [difficulty, setDifficulty] = useState('normal')
-  const [system, setSystem] = useState<'demo' | '5e'>('5e')
   const [race, setRace] = useState('')
-  const [arrayAssign, setArrayAssign] = useState<Record<string, number>>({})
+  const [stats, setStats] = useState<Record<string, number>>({})
   const [chosenSkills, setChosenSkills] = useState<string[]>([])
+  const [chosenCantrips, setChosenCantrips] = useState<string[]>([])
+  const [chosenSpells, setChosenSpells] = useState<string[]>([])
   const [premise, setPremise] = useState('')
   const [storyTitle, setStoryTitle] = useState('')
   const [storyText, setStoryText] = useState('')
@@ -42,23 +46,39 @@ function CreateCharacter({ onCreated }: Props) {
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
 
+  const applyClass = (data: Rules, key: string) => {
+    const abilities = Object.keys(data.abilities)
+    const preset = SUGGESTED[key]
+    setStats(preset ? { ...preset } : Object.fromEntries(abilities.map((a) => [a, 10])))
+    setChosenSkills((data.classes?.[key]?.skills ?? []).slice(0, 2))
+    const casting = data.classes?.[key]?.casting
+    const cantrips = casting && casting.table !== 'half' ? 2 : 0
+    const spells = casting ? 2 : 0
+    const classCantrips = Object.entries(data.spells ?? {})
+      .filter(([, s]) => s.level === 0 && s.classes.includes(key))
+      .map(([k]) => k)
+    const classSpells = Object.entries(data.spells ?? {})
+      .filter(([, s]) => s.level === 1 && s.classes.includes(key))
+      .map(([k]) => k)
+    setChosenCantrips(classCantrips.slice(0, cantrips))
+    setChosenSpells(classSpells.slice(0, spells))
+  }
+
   useEffect(() => {
     api<Rules>('/api/rules')
       .then((data) => {
         setRules(data)
-        const first = data.archetypes[0]?.key ?? ''
+        const first = Object.keys(data.classes ?? {})[0] ?? ''
         setArchetype(first)
-        setArrayAssign(suggestedArray(first, Object.keys(data.abilities), data.standard_array ?? []))
-        setChosenSkills((data.classes?.[first]?.skills ?? []).slice(0, 2))
+        applyClass(data, first)
       })
       .catch((err: Error) => setError(err.message))
   }, [])
 
-  const selectArchetype = (key: string) => {
+  const selectClass = (key: string) => {
     if (!rules) return
     setArchetype(key)
-    setArrayAssign(suggestedArray(key, Object.keys(rules.abilities), rules.standard_array ?? []))
-    setChosenSkills((rules.classes?.[key]?.skills ?? []).slice(0, 2))
+    applyClass(rules, key)
   }
 
   const generate = async () => {
@@ -89,15 +109,14 @@ function CreateCharacter({ onCreated }: Props) {
         archetype,
         backstory,
         difficulty,
-        system,
+        system: '5e',
+        stats,
+        skills: chosenSkills,
         story: storyText.trim(),
         story_title: storyTitle.trim(),
       }
-      if (system === '5e') {
-        payload.stats = arrayAssign
-        payload.skills = chosenSkills
-        if (race) payload.race = race
-      }
+      if (race) payload.race = race
+      if (rules?.classes?.[archetype]?.casting) payload.spells = [...chosenCantrips, ...chosenSpells]
       const sheet = await api<CharacterSheet>('/api/character', {
         method: 'POST',
         body: JSON.stringify(payload),
@@ -110,15 +129,40 @@ function CreateCharacter({ onCreated }: Props) {
   }
 
   if (!rules) {
-    return <section className="card">{error ? <p className="status status-error">{error}</p> : <p>Загружаем архетипы…</p>}</section>
+    return <section className="card">{error ? <p className="status status-error">{error}</p> : <p>Загружаем классы…</p>}</section>
   }
 
   const skillNames = Object.fromEntries((rules.skills ?? []).map((s) => [s.key, s.name]))
   const skillAbilities = Object.fromEntries((rules.skills ?? []).map((s) => [s.key, s.ability]))
   const abilityNames = rules.abilities
-  const standardArray = rules.standard_array ?? [15, 14, 13, 12, 10, 8]
   const classSkills = rules.classes?.[archetype]?.skills ?? []
-  const is5e = system === '5e'
+  const casting = rules.classes?.[archetype]?.casting ?? null
+  const needCantrips = casting && casting.table !== 'half' ? 2 : 0
+  const needSpells = casting ? 2 : 0
+  const cantripOptions = Object.entries(rules.spells ?? {}).filter(
+    ([, s]) => s.level === 0 && s.classes.includes(archetype),
+  )
+  const spellOptions = Object.entries(rules.spells ?? {}).filter(
+    ([, s]) => s.level === 1 && s.classes.includes(archetype),
+  )
+
+  const pointBuy = rules.point_buy ?? { budget: 27, min: 8, max: 15, costs: {} }
+  const cost = (value: number) => pointBuy.costs[String(value)] ?? 0
+  const spent = Object.values(stats).reduce((sum, v) => sum + cost(v), 0)
+  const remaining = pointBuy.budget - spent
+  const raceBonuses = race ? (rules.races?.[race]?.bonuses ?? {}) : {}
+
+  const changeStat = (key: string, delta: number) => {
+    setStats((prev) => {
+      const current = prev[key] ?? pointBuy.min
+      const next = current + delta
+      if (next < pointBuy.min || next > pointBuy.max) return prev
+      const extra = cost(next) - cost(current)
+      const used = Object.values(prev).reduce((sum, v) => sum + cost(v), 0)
+      if (extra > pointBuy.budget - used) return prev
+      return { ...prev, [key]: next }
+    })
+  }
 
   const toggleSkill = (key: string) => {
     setChosenSkills((prev) =>
@@ -126,39 +170,23 @@ function CreateCharacter({ onCreated }: Props) {
     )
   }
 
-  const setAbilityValue = (ability: string, value: number) => {
-    setArrayAssign((prev) => {
-      const next = { ...prev }
-      for (const key of Object.keys(next)) {
-        if (key !== ability && next[key] === value) next[key] = prev[ability]
-      }
-      next[ability] = value
-      return next
-    })
+  const toggleCantrip = (key: string) => {
+    setChosenCantrips((prev) =>
+      prev.includes(key) ? prev.filter((k) => k !== key) : prev.length < needCantrips ? [...prev, key] : prev,
+    )
   }
+
+  const toggleSpell = (key: string) => {
+    setChosenSpells((prev) =>
+      prev.includes(key) ? prev.filter((k) => k !== key) : prev.length < needSpells ? [...prev, key] : prev,
+    )
+  }
+
+  const spellsReady = !casting || (chosenCantrips.length === needCantrips && chosenSpells.length === needSpells)
 
   return (
     <form className="card" onSubmit={submit}>
       <h2 className="card-title">Создание персонажа</h2>
-
-      <span className="field-label">Правила</span>
-      <div className="archetype-list">
-        {Object.entries(rules.systems ?? { demo: 'Демо (лайт)', '5e': 'DnD 5e (ядро)' }).map(([key, label]) => (
-          <button
-            key={key}
-            type="button"
-            className={`archetype-option${system === key ? ' selected' : ''}`}
-            onClick={() => setSystem(key as 'demo' | '5e')}
-          >
-            <strong>{label}</strong>
-            <span className="archetype-desc">
-              {key === '5e'
-                ? '18 навыков, мастерство, ячейки заклинаний, отдых, повышения характеристик'
-                : 'Упрощённая система: проверки, бой, уровни +3 HP'}
-            </span>
-          </button>
-        ))}
-      </div>
 
       <label className="field">
         <span className="field-label">Имя</span>
@@ -172,79 +200,138 @@ function CreateCharacter({ onCreated }: Props) {
         />
       </label>
 
-      <span className="field-label">{is5e ? 'Класс' : 'Архетип'}</span>
-      <div className="archetype-list">
-        {rules.archetypes.map((a) => (
-          <button
-            key={a.key}
-            type="button"
-            className={`archetype-option${archetype === a.key ? ' selected' : ''}`}
-            onClick={() => selectArchetype(a.key)}
-          >
-            <strong>{a.name}</strong>
-            <span className="archetype-desc">{a.description}</span>
-            <span className="archetype-meta">
-              {is5e && rules.classes?.[a.key]
-                ? `Кость хитов d${rules.classes[a.key].hit_die} · навыков на выбор: ${rules.classes[a.key].skills.length}${rules.classes[a.key].casting ? ' · магия' : ''}`
-                : `HP ${a.max_hp} · ${a.abilities.join(' · ')}`}
-            </span>
-          </button>
-        ))}
+      <div className="field">
+        <span className="field-label">Класс</span>
+        <Select
+          ariaLabel="Класс"
+          value={archetype}
+          onChange={selectClass}
+          options={Object.entries(rules.classes ?? {}).map(([key, c]) => ({
+            value: key,
+            label: c.name,
+            sub: `Кость хитов d${c.hit_die} · ${c.casting ? 'магия' : 'без магии'} · навыков на выбор: ${c.skills.length}`,
+          }))}
+        />
       </div>
 
-      {is5e && (
+      <div className="field">
+        <span className="field-label">Раса</span>
+        <Select
+          ariaLabel="Раса"
+          value={race}
+          onChange={setRace}
+          options={[
+            { value: '', label: '— без расы —' },
+            ...Object.entries(rules.races ?? {}).map(([key, r]) => ({
+              value: key,
+              label: r.name,
+              sub: r.description,
+            })),
+          ]}
+        />
+      </div>
+
+      <span className="field-label">Характеристики (покупка очков: 8–15)</span>
+      <p className="points-left">
+        Осталось очков: <b>{remaining}</b> из {pointBuy.budget}
+      </p>
+      <div className="stats-grid">
+        {Object.keys(abilityNames).map((key) => {
+          const value = stats[key] ?? pointBuy.min
+          const effective = Math.min(20, value + (raceBonuses[key] ?? 0))
+          return (
+            <div key={key} className="stat-row">
+              <span className="stat-row-name">{abilityNames[key]}</span>
+              <button
+                type="button"
+                className="stat-step"
+                aria-label={`Уменьшить: ${abilityNames[key]}`}
+                disabled={value <= pointBuy.min}
+                onClick={() => changeStat(key, -1)}
+              >
+                −
+              </button>
+              <span className="stat-value">{value}</span>
+              <button
+                type="button"
+                className="stat-step"
+                aria-label={`Увеличить: ${abilityNames[key]}`}
+                disabled={value >= pointBuy.max || cost(value + 1) - cost(value) > remaining}
+                onClick={() => changeStat(key, 1)}
+              >
+                +
+              </button>
+              <span className="stat-row-mod">{formatMod(effective)}</span>
+            </div>
+          )
+        })}
+      </div>
+
+      <span className="field-label">Навыки класса — выбери 2</span>
+      <div className="skill-chips">
+        {classSkills.map((key) => {
+          const selected = chosenSkills.includes(key)
+          return (
+            <button
+              key={key}
+              type="button"
+              className={`skill-chip${selected ? ' selected' : ''}`}
+              disabled={!selected && chosenSkills.length >= 2}
+              onClick={() => toggleSkill(key)}
+            >
+              {selected ? '✓ ' : ''}{skillNames[key] ?? key}
+              <span className="skill-chip-ability">{abilityNames[skillAbilities[key]] ?? ''}</span>
+            </button>
+          )
+        })}
+      </div>
+
+      {casting && (
         <>
-          <label className="field">
-            <span className="field-label">Раса</span>
-            <select className="input" value={race} onChange={(e) => setRace(e.target.value)}>
-              <option value="">— без расы —</option>
-              {Object.entries(rules.races ?? {}).map(([key, r]) => (
-                <option key={key} value={key}>
-                  {r.name} · {r.description}
-                </option>
-              ))}
-            </select>
-          </label>
-
-          <span className="field-label">Характеристики (расставь значения 15/14/13/12/10/8)</span>
-          <div className="array-grid">
-            {Object.keys(abilityNames).map((key) => (
-              <div key={key} className="array-row">
-                <span className="array-name">{abilityNames[key]}</span>
-                <select
-                  className="input array-select"
-                  value={arrayAssign[key] ?? 10}
-                  onChange={(e) => setAbilityValue(key, Number(e.target.value))}
-                >
-                  {standardArray.map((v) => (
-                    <option key={v} value={v}>
-                      {v}
-                    </option>
-                  ))}
-                </select>
-                <span className="array-mod">{formatMod(arrayAssign[key] ?? 10)}</span>
+          {needCantrips > 0 && (
+            <>
+              <span className="field-label">Фокусы — выбери {needCantrips} (бесплатные)</span>
+              <div className="skill-chips">
+                {cantripOptions.map(([key, s]) => {
+                  const selected = chosenCantrips.includes(key)
+                  return (
+                    <button
+                      key={key}
+                      type="button"
+                      className={`skill-chip${selected ? ' selected' : ''}`}
+                      disabled={!selected && chosenCantrips.length >= needCantrips}
+                      onClick={() => toggleCantrip(key)}
+                    >
+                      {selected ? '✓ ' : ''}{s.name}
+                    </button>
+                  )
+                })}
               </div>
-            ))}
-          </div>
-
-          <span className="field-label">Навыки класса — выбери 2</span>
+            </>
+          )}
+          <span className="field-label">Заклинания 1 круга — выбери {needSpells}</span>
           <div className="skill-chips">
-            {classSkills.map((key) => {
-              const selected = chosenSkills.includes(key)
+            {spellOptions.map(([key, s]) => {
+              const selected = chosenSpells.includes(key)
               return (
                 <button
                   key={key}
                   type="button"
                   className={`skill-chip${selected ? ' selected' : ''}`}
-                  disabled={!selected && chosenSkills.length >= 2}
-                  onClick={() => toggleSkill(key)}
+                  disabled={!selected && chosenSpells.length >= needSpells}
+                  onClick={() => toggleSpell(key)}
                 >
-                  {selected ? '✓ ' : ''}{skillNames[key] ?? key}
-                  <span className="skill-chip-ability">{abilityNames[skillAbilities[key]] ?? ''}</span>
+                  {selected ? '✓ ' : ''}{s.name}
                 </button>
               )
             })}
           </div>
+          {casting.table === 'half' && (
+            <p className="sheet-hint">Ячейки заклинаний появятся со 2 уровня.</p>
+          )}
+          {casting.table === 'pact' && (
+            <p className="sheet-hint">Магия договора: ячейки восстанавливаются на коротком отдыхе.</p>
+          )}
         </>
       )}
 
@@ -305,17 +392,22 @@ function CreateCharacter({ onCreated }: Props) {
         </div>
       )}
 
-      <label className="field">
+      <div className="field">
         <span className="field-label">Сложность</span>
-        <select className="input" value={difficulty} onChange={(e) => setDifficulty(e.target.value)}>
-          {Object.entries(rules.difficulties).map(([key, label]) => (
-            <option key={key} value={key}>{label}</option>
-          ))}
-        </select>
-      </label>
+        <Select
+          ariaLabel="Сложность"
+          value={difficulty}
+          onChange={setDifficulty}
+          options={Object.entries(rules.difficulties).map(([key, label]) => ({ value: key, label }))}
+        />
+      </div>
 
       {error && <p className="status status-error">{error}</p>}
-      <button className="btn" type="submit" disabled={busy || !name.trim() || (is5e && chosenSkills.length !== 2)}>
+      <button
+        className="btn"
+        type="submit"
+        disabled={busy || !name.trim() || chosenSkills.length !== 2 || !spellsReady}
+      >
         {busy ? 'Создаём…' : 'Начать приключение'}
       </button>
     </form>

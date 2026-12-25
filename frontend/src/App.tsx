@@ -18,14 +18,13 @@ function App() {
   const [rules, setRules] = useState<Rules | null>(null)
   const [campaignId, setCampaignId] = useState<number | null>(null)
   const [error, setError] = useState('')
-  const [show5e, setShow5e] = useState(false)
 
   const openCampaign = useCallback(async (id: number | null) => {
     setCampaignId(id)
     setTab('chat')
     if (id === null) {
       setSheet(null)
-      setScreen('create')
+      setScreen('game')
       return
     }
     try {
@@ -61,7 +60,7 @@ function App() {
         setRules(rulesData)
         setSheet(character)
         setCampaignId(slotsData.slots.find((s) => s.active)?.id ?? null)
-        setScreen(character ? 'game' : 'create')
+        setScreen('game')
       })
       .catch((err: Error) => {
         setError(err.message)
@@ -116,7 +115,7 @@ function App() {
 
       {screen === 'slots' && <Slots onOpen={(id) => void openCampaign(id)} />}
 
-      {screen === 'game' && sheet && (
+      {screen === 'game' && (
         <>
           <nav className="tabs topbar">
             <button
@@ -153,19 +152,30 @@ function App() {
             {/* Чат не размонтируем при смене вкладки, иначе стрим генерации теряется;
                 key=campaignId пересоздаёт чат при переключении игры */}
             <div className={`chat-pane${tab === 'chat' ? '' : ' chat-pane-hidden'}`}>
-              <Chat key={campaignId ?? 'new'} sheet={sheet} onSheetUpdate={setSheet} />
+              <Chat
+                key={`${campaignId ?? 'new'}:${sheet?.id ?? 'none'}`}
+                sheet={sheet}
+                onSheetUpdate={setSheet}
+              />
             </div>
             {tab === 'sheet' && (
               <div className="sheet-scroll">
-                <Sheet
-                  sheet={sheet}
-                  abilityNames={rules?.abilities ?? {}}
-                  difficultyNames={rules?.difficulties ?? {}}
-                  onSheetUpdate={setSheet}
-                />
-                <button className="btn" type="button" onClick={() => setShow5e(true)}>
-                  🎲 DnD 5e
-                </button>
+                {sheet ? (
+                  <Sheet
+                    sheet={sheet}
+                    abilityNames={rules?.abilities ?? {}}
+                    difficultyNames={rules?.difficulties ?? {}}
+                    onSheetUpdate={setSheet}
+                  />
+                ) : (
+                  <section className="card">
+                    <h2 className="card-title">📜 Лист персонажа</h2>
+                    <p>Создай игру — и здесь появится лист твоего героя.</p>
+                    <button className="btn" type="button" onClick={() => setScreen('create')}>
+                      ＋ Создать игру
+                    </button>
+                  </section>
+                )}
               </div>
             )}
             {tab === 'slots' && (
@@ -183,33 +193,10 @@ function App() {
       )}
 
       {screen !== 'game' && (
-        <>
-          <section className="card">
-            <h2 className="card-title">Дальше</h2>
-            <p>Донаты уже работают: ⚙️ настройки → «💝 Поддержать проект» или /donate в боте.</p>
-          </section>
-
-          <button className="btn" type="button" onClick={() => setShow5e(true)}>
-            🎲 DnD 5e
-          </button>
-        </>
-      )}
-
-      {show5e && (
-        <div className="overlay" onClick={() => setShow5e(false)}>
-          <section className="card overlay-card" onClick={(e) => e.stopPropagation()}>
-            <h2 className="card-title">🎲 DnD 5e уже в игре</h2>
-            <p>
-              Создай новую игру (🎮 Игры → новая) и выбери правила «DnD 5e (ядро)»: 18 навыков
-              с владением, бонус мастерства, спасброски, ячейки заклинаний, короткий и длинный
-              отдых, повышения характеристик на 4/8/12/16/19 уровнях.
-            </p>
-            <p>Старые игры продолжают жить по демо-правилам — ничего не потеряется.</p>
-            <button type="button" className="btn" onClick={() => setShow5e(false)}>
-              Понятно
-            </button>
-          </section>
-        </div>
+        <section className="card">
+          <h2 className="card-title">Дальше</h2>
+          <p>Донаты уже работают: ⚙️ настройки → «💝 Поддержать проект» или /donate в боте.</p>
+        </section>
       )}
     </main>
   )

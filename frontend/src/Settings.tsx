@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { api, apiBlob } from './api'
 import Donate from './Donate'
+import Select from './Select'
 import Usage from './Usage'
 import type { UserSettings } from './types'
 
@@ -83,18 +84,15 @@ function Settings() {
     <section className="card">
       <h2 className="card-title">⚙️ Настройки озвучки</h2>
 
-      <label className="field">
+      <div className="field">
         <span className="field-label">Голос рассказчика</span>
-        <select
-          className="input"
+        <Select
+          ariaLabel="Голос рассказчика"
           value={settings.tts_voice}
-          onChange={(e) => void save({ ...settings, tts_voice: e.target.value })}
-        >
-          {settings.voices.map((voice) => (
-            <option key={voice} value={voice}>{VOICE_LABELS[voice] ?? voice}</option>
-          ))}
-        </select>
-      </label>
+          onChange={(voice) => void save({ ...settings, tts_voice: voice })}
+          options={settings.voices.map((voice) => ({ value: voice, label: VOICE_LABELS[voice] ?? voice }))}
+        />
+      </div>
 
       <label className="field">
         <span className="field-label">Скорость: ×{settings.tts_speed.toFixed(2)}</span>

@@ -11,7 +11,20 @@ def test_ability_modifier(score: int, expected: int) -> None:
 
 
 def test_all_archetypes_are_valid() -> None:
-    assert set(ARCHETYPES) == {"warrior", "rogue", "mage", "ranger"}
+    assert set(ARCHETYPES) == {
+        "warrior",
+        "rogue",
+        "mage",
+        "ranger",
+        "barbarian",
+        "bard",
+        "cleric",
+        "druid",
+        "monk",
+        "paladin",
+        "sorcerer",
+        "warlock",
+    }
     for archetype in ARCHETYPES.values():
         assert set(archetype.stats) == set(ABILITIES)
         assert 3 <= len(archetype.abilities) <= 5
@@ -42,7 +55,7 @@ def test_new_character_copies_mutable_fields() -> None:
     [
         ("", "warrior", "normal"),
         ("И" * 41, "warrior", "normal"),
-        ("Ок", "bard", "normal"),
+        ("Ок", "titan", "normal"),
         ("Ок", "warrior", "nightmare"),
     ],
 )

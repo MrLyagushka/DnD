@@ -29,6 +29,19 @@ export interface RaceInfo {
   description: string
 }
 
+export interface SpellInfo {
+  name: string
+  level: number
+  classes: string[]
+}
+
+export interface PointBuy {
+  budget: number
+  min: number
+  max: number
+  costs: Record<string, number>
+}
+
 export interface Rules {
   abilities: Record<string, string>
   difficulties: Record<string, string>
@@ -36,7 +49,8 @@ export interface Rules {
   systems: Record<string, string>
   skills: { key: string; name: string; ability: string }[]
   classes: Record<string, ClassInfo>
-  standard_array: number[]
+  point_buy: PointBuy
+  spells: Record<string, SpellInfo>
   races: Record<string, RaceInfo>
 }
 
@@ -66,6 +80,7 @@ export interface CharacterSheet {
   spell_slots?: Record<string, { max: number; used: number }>
   hit_dice?: { die: number; total: number; spent: number }
   pending_asi?: number
+  spells?: { key: string; name: string; level: number }[]
 }
 
 export interface CheckResult {

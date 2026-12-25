@@ -133,7 +133,7 @@ function CardView({ card }: { card: GameCard }) {
 }
 
 interface ChatProps {
-  sheet: CharacterSheet
+  sheet: CharacterSheet | null
   onSheetUpdate: (sheet: CharacterSheet) => void
 }
 
@@ -311,6 +311,7 @@ function Chat({ sheet, onSheetUpdate }: ChatProps) {
 
   const send = useCallback(
     async (text: string) => {
+      if (!sheet) return
       setBusy(true)
       setError('')
       setStreamText('')
@@ -342,10 +343,14 @@ function Chat({ sheet, onSheetUpdate }: ChatProps) {
           .catch(() => {})
       }
     },
-    [onSheetUpdate, playMessage, scrollToEnd],
+    [onSheetUpdate, playMessage, scrollToEnd, sheet],
   )
 
   useEffect(() => {
+    if (!sheet) {
+      setLoaded(true)
+      return
+    }
     if (introStarted.current) return
     introStarted.current = true
     api<HistoryResponse>('/api/game/history')
@@ -358,11 +363,11 @@ function Chat({ sheet, onSheetUpdate }: ChatProps) {
         setError(err.message)
         setLoaded(true)
       })
-  }, [send])
+  }, [send, sheet])
 
   const submit = () => {
     const text = input.trim()
-    if (!text || busy) return
+    if (!text || busy || !sheet) return
     setInput('')
     void send(text)
   }
@@ -382,6 +387,11 @@ function Chat({ sheet, onSheetUpdate }: ChatProps) {
         }}
       >
         {!loaded && <p>Открываем книгу приключений…</p>}
+        {loaded && !sheet && (
+          <p className="chat-thinking">
+            Приключение ещё не началось. Создай игру во вкладке 📜 Лист или 🎮 Игры — и рассказчик откроет книгу.
+          </p>
+        )}
         {messages.map((m) => (
           <div key={m.id} className={`chat-msg chat-msg-${m.role}`}>
             {m.cards.map((card, i) => (
@@ -423,9 +433,9 @@ function Chat({ sheet, onSheetUpdate }: ChatProps) {
         <textarea
           className="input chat-input"
           rows={2}
-          placeholder="Что ты делаешь?"
+          placeholder={sheet ? 'Что ты делаешь?' : 'Сначала создай игру'}
           value={input}
-          disabled={busy}
+          disabled={busy || !sheet}
           onChange={(e) => setInput(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === 'Enter' && !e.shiftKey) {
@@ -437,14 +447,14 @@ function Chat({ sheet, onSheetUpdate }: ChatProps) {
         <button
           type="button"
           className={`btn mic-btn${recording ? ' mic-recording' : ''}`}
-          disabled={busy || sttBusy || !voiceStatus?.stt_configured}
+          disabled={busy || sttBusy || !sheet || !voiceStatus?.stt_configured}
           onClick={toggleRecording}
           onContextMenu={(e) => e.preventDefault()}
           title="Тап — запись, тап — стоп"
         >
           {sttBusy ? '…' : recording ? '🔴' : '🎤'}
         </button>
-        <button className="btn chat-send" type="button" disabled={busy || !input.trim()} onClick={submit}>
+        <button className="btn chat-send" type="button" disabled={busy || !sheet || !input.trim()} onClick={submit}>
           ➤
         </button>
       </div>
@@ -459,8 +469,8 @@ function Chat({ sheet, onSheetUpdate }: ChatProps) {
           🔊 озвучивать всё
         </label>
         <p className="chat-hint">
-          {voiceStatus && !voiceStatus.tts_enabled ? 'лимит озвучки исчерпан · ' : ''}HP: {sheet.hp}/{sheet.max_hp} ·{' '}
-          {sheet.name}
+          {voiceStatus && !voiceStatus.tts_enabled ? 'лимит озвучки исчерпан · ' : ''}
+          {sheet ? `HP: ${sheet.hp}/${sheet.max_hp} · ${sheet.name}` : 'нет активной игры'}
         </p>
       </div>
     </section>

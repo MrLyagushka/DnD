@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { api } from './api'
+import Select from './Select'
 import type { CharacterSheet } from './types'
 
 interface Props {
@@ -88,17 +89,26 @@ function Sheet({ sheet, abilityNames, difficultyNames, onSheetUpdate }: Props) {
                 .join(' · ')}
             </p>
           )}
+          {sheet.spells && sheet.spells.length > 0 && (
+            <p className="sheet-meta">
+              🪄 Заклинания:{' '}
+              {sheet.spells.map((s) => (s.level === 0 ? `${s.name} (фокус)` : `${s.name} (ур.${s.level})`)).join(' · ')}
+            </p>
+          )}
           {(sheet.pending_asi ?? 0) > 0 && (
             <div className="asi-block">
               <p className="status-ok">📈 Повышение характеристик: +2 к одной (осталось {sheet.pending_asi})</p>
               <div className="chat-input-row">
-                <select className="input" value={asiAbility} onChange={(e) => setAsiAbility(e.target.value)}>
-                  {Object.entries(sheet.stats).map(([key]) => (
-                    <option key={key} value={key} disabled={sheet.stats[key] > 18}>
-                      {abilityNames[key] ?? key} ({sheet.stats[key]})
-                    </option>
-                  ))}
-                </select>
+                <Select
+                  ariaLabel="Характеристика для повышения"
+                  value={asiAbility}
+                  onChange={setAsiAbility}
+                  options={Object.entries(sheet.stats).map(([key, score]) => ({
+                    value: key,
+                    label: `${abilityNames[key] ?? key} (${score})`,
+                    disabled: score > 18,
+                  }))}
+                />
                 <button type="button" className="btn" disabled={asiBusy} onClick={() => void spendAsi()}>
                   {asiBusy ? '…' : '+2'}
                 </button>

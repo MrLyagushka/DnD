@@ -17,13 +17,16 @@ from app.game.dice import DiceError, roll_check, roll_dice
 from app.game.rules import ABILITIES, ARCHETYPES, DIFFICULTIES, ability_modifier, new_character
 from app.game.rules5e import (
     CLASSES,
+    POINT_BUY,
     RACES,
     SKILLS,
-    STANDARD_ARRAY,
+    SPELLS,
     apply_race_bonuses,
     new_5e_state,
     proficiency_bonus,
+    spell_pick_counts,
     starting_hp_5e,
+    valid_point_buy,
     xp_to_next_5e,
 )
 
@@ -41,6 +44,7 @@ class CharacterCreate(BaseModel):
     stats: dict[str, int] | None = None
     skills: list[str] | None = None
     race: str | None = None
+    spells: list[str] | None = None
     story: str = Field(default="", max_length=4000)
     story_title: str = Field(default="", max_length=60)
 
@@ -104,6 +108,11 @@ def character_sheet(character: Character, system: str = "demo", state5e: dict | 
             race = state5e.get("race", "")
             if race:
                 sheet["race_name"] = RACES[race]["name"]
+            sheet["spells"] = [
+                {"key": key, "name": SPELLS[key][0], "level": SPELLS[key][1]}
+                for key in state5e.get("spells", [])
+                if key in SPELLS
+            ]
     return sheet
 
 
@@ -132,7 +141,11 @@ async def rules() -> dict:
         "systems": {"demo": "Демо (лайт)", "5e": "DnD 5e (ядро)"},
         "skills": [{"key": key, "name": name, "ability": ability} for key, (name, ability) in SKILLS.items()],
         "classes": CLASSES,
-        "standard_array": list(STANDARD_ARRAY),
+        "point_buy": POINT_BUY,
+        "spells": {
+            key: {"name": name, "level": level, "classes": list(classes)}
+            for key, (name, level, classes) in SPELLS.items()
+        },
         "races": RACES,
     }
 
@@ -146,9 +159,10 @@ async def create_character(body: CharacterCreate, user: UserDep, session: Sessio
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     if body.system == "5e":
         if body.stats is not None:
-            if set(body.stats) != set(ABILITIES) or sorted(body.stats.values()) != sorted(STANDARD_ARRAY):
+            if not valid_point_buy(body.stats):
                 raise HTTPException(
-                    status_code=422, detail="характеристики должны быть расстановкой массива 15/14/13/12/10/8"
+                    status_code=422,
+                    detail="характеристики: покупка очков SRD — значения 8–15, бюджет 27 очков",
                 )
             fields["stats"] = dict(body.stats)
         if body.race:
@@ -159,6 +173,22 @@ async def create_character(body: CharacterCreate, user: UserDep, session: Sessio
             allowed = CLASSES[body.archetype]["skills"]
             if len(body.skills) != 2 or len(set(body.skills)) != 2 or not set(body.skills) <= set(allowed):
                 raise HTTPException(status_code=422, detail="выбери ровно 2 навыка из списка класса")
+        if body.spells is not None:
+            cantrips, spells = spell_pick_counts(body.archetype)
+            if cantrips == 0 and spells == 0:
+                raise HTTPException(status_code=422, detail="этот класс не колдует")
+            chosen = body.spells
+            ok = (
+                len(set(chosen)) == len(chosen)
+                and all(key in SPELLS and body.archetype in SPELLS[key][2] for key in chosen)
+                and sum(SPELLS[key][1] == 0 for key in chosen) == cantrips
+                and sum(SPELLS[key][1] == 1 for key in chosen) == spells
+            )
+            if not ok:
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"выбери {cantrips} фокуса и {spells} заклинания 1 круга из списка класса",
+                )
         start_hp = starting_hp_5e(body.archetype, fields["stats"])
         fields["hp"] = fields["max_hp"] = start_hp
     campaign = await get_active_campaign(user, session)
@@ -184,7 +214,10 @@ async def create_character(body: CharacterCreate, user: UserDep, session: Sessio
     await session.flush()
     if body.system == "5e":
         session.add(
-            Character5e(character_id=character.id, state=new_5e_state(body.archetype, body.skills, body.race or ""))
+            Character5e(
+                character_id=character.id,
+                state=new_5e_state(body.archetype, body.skills, body.race or "", body.spells),
+            )
         )
     await session.commit()
     return await full_sheet(session, character, campaign)

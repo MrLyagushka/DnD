@@ -58,6 +58,14 @@ def test_spell_slots_tables() -> None:
     assert spell_slots_max("mage", 20)["9"] == {"max": 1, "used": 0}
 
 
+def test_pact_slots_warlock() -> None:
+    assert spell_slots_max("warlock", 1) == {"1": {"max": 1, "used": 0}}
+    assert spell_slots_max("warlock", 2) == {"1": {"max": 2, "used": 0}}
+    assert spell_slots_max("warlock", 3) == {"2": {"max": 2, "used": 0}}
+    assert spell_slots_max("warlock", 11) == {"5": {"max": 3, "used": 0}}
+    assert spell_slots_max("warlock", 17) == {"5": {"max": 4, "used": 0}}
+
+
 def test_new_5e_state_presets() -> None:
     state = new_5e_state("warrior")
     assert state["skills"] == ["acrobatics", "animal_handling"]
@@ -65,10 +73,50 @@ def test_new_5e_state_presets() -> None:
     assert state["hit_dice"] == {"die": 10, "spent": 0}
     assert state["pending_asi"] == 0
     assert state["race"] == ""
+    assert state["spells"] == []
     assert new_5e_state("mage")["slots"] == {"1": {"max": 2, "used": 0}}
-    assert set(CLASSES) == {"warrior", "rogue", "mage", "ranger"}
+    assert new_5e_state("mage")["spells"] == ["fire_bolt", "ray_of_frost", "magic_missile", "shield"]
+    assert new_5e_state("ranger")["spells"] == ["detect_magic", "fog_cloud"]
+    assert set(CLASSES) == {
+        "warrior",
+        "rogue",
+        "mage",
+        "ranger",
+        "barbarian",
+        "bard",
+        "cleric",
+        "druid",
+        "monk",
+        "paladin",
+        "sorcerer",
+        "warlock",
+    }
     assert new_5e_state("warrior", ["athletics", "intimidation"], "elf")["skills"] == ["athletics", "intimidation"]
     assert new_5e_state("warrior", race="elf")["race"] == "elf"
+    assert new_5e_state("mage", spells=["light", "sleep"])["spells"] == ["light", "sleep"]
+
+
+def test_point_buy_validation() -> None:
+    from app.game.rules5e import POINT_BUY, point_buy_spent, valid_point_buy
+
+    array = {"strength": 15, "dexterity": 14, "constitution": 13, "intelligence": 10, "wisdom": 12, "charisma": 8}
+    assert point_buy_spent(array) == 27
+    assert valid_point_buy(array)
+    assert valid_point_buy(dict.fromkeys(array, 8))
+    assert not valid_point_buy(dict.fromkeys(array, 14))  # 42 очка > 27
+    assert not valid_point_buy({**array, "strength": 16})  # вне диапазона 8–15
+    assert not valid_point_buy({k: v for k, v in array.items() if k != "charisma"})
+    assert POINT_BUY["budget"] == 27
+
+
+def test_spell_pick_counts() -> None:
+    from app.game.rules5e import spell_pick_counts
+
+    assert spell_pick_counts("mage") == (2, 2)
+    assert spell_pick_counts("warlock") == (2, 2)
+    assert spell_pick_counts("ranger") == (0, 2)
+    assert spell_pick_counts("paladin") == (0, 2)
+    assert spell_pick_counts("warrior") == (0, 0)
 
 
 def test_starting_hp_5e() -> None:
