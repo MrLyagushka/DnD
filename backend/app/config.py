@@ -16,9 +16,9 @@ class Settings(BaseSettings):
     llm_base_url: str = "https://api.zveno.ai/v1"
     narrator_model: str = "qwen/qwen3.8-flash"
     economy_model: str = "qwen/qwen3.7-flash"
-    quality_model: str = "qwen/qwen3.7-plus"
-    tts_model: str = "aidar"
-    tts_model_dir: str = "models/silero"
+    yandex_tts_api_key: str = ""
+    tts_model: str = "alena"
+    tts_speed: float = 1.0
     asr_model: str = "openai/gpt-4o-mini-transcribe"
     domain: str = "localhost"
     data_dir: str = "data"

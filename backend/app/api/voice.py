@@ -1,4 +1,4 @@
-"""Voice API: tap-to-talk STT and cached local Silero TTS with a monthly character cap."""
+"""Voice API: tap-to-talk STT and cached Yandex SpeechKit TTS with a monthly character cap."""
 
 from datetime import UTC, datetime
 from pathlib import Path
@@ -9,10 +9,10 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import SessionDep, UserDep
+from app.api.deps import SessionDep, UserDep, get_user_settings
 from app.db.models import AudioCache
 from app.voice.stt import transcribe
-from app.voice.tts import audio_hash, cache_path, synthesize
+from app.voice.yandex import audio_hash, cache_path, synthesize
 
 router = APIRouter(prefix="/api/voice", tags=["voice"])
 
@@ -38,15 +38,23 @@ async def _chars_used(session: AsyncSession) -> int:
     ).scalar_one()
 
 
+async def _voice_prefs(request: Request, user, session: AsyncSession) -> tuple[str, float]:
+    settings = request.app.state.settings
+    row = await get_user_settings(user, session)
+    return (row.tts_voice or settings.tts_model, row.tts_speed if row.tts_speed is not None else settings.tts_speed)
+
+
 @router.get("/status")
 async def status(request: Request, user: UserDep, session: SessionDep) -> dict:
     settings = request.app.state.settings
     used = await _chars_used(session)
+    voice, speed = await _voice_prefs(request, user, session)
     return {
-        "tts_enabled": used < settings.tts_monthly_char_cap,
+        "tts_enabled": bool(settings.yandex_tts_api_key) and used < settings.tts_monthly_char_cap,
         "chars_used": used,
         "char_cap": settings.tts_monthly_char_cap,
-        "voice": settings.tts_model,
+        "voice": voice,
+        "speed": speed,
         "stt_configured": request.app.state.llm is not None,
     }
 
@@ -85,17 +93,19 @@ async def tts(body: TtsRequest, request: Request, user: UserDep, session: Sessio
     text = body.text.strip()
     if not text:
         raise HTTPException(status_code=422, detail="пустой текст")
-    voice = settings.tts_model
-    digest = audio_hash(text, voice)
+    if not settings.yandex_tts_api_key:
+        raise HTTPException(status_code=503, detail="озвучка не настроена: заполни YANDEX_TTS_API_KEY")
+    voice, speed = await _voice_prefs(request, user, session)
+    digest = audio_hash(text, voice, speed)
     path = cache_path(settings.data_dir, digest)
     if not path.exists():
         used = await _chars_used(session)
         if used + len(text) > settings.tts_monthly_char_cap:
             raise HTTPException(status_code=429, detail="месячный лимит озвучки исчерпан — текст без звука")
         try:
-            await synthesize(text, voice, settings.data_dir, settings.tts_model_dir)
+            await synthesize(text, voice, speed, settings.yandex_tts_api_key, settings.data_dir)
         except Exception as exc:
             raise HTTPException(status_code=502, detail=f"озвучка не удалась (голос {voice}): {exc}") from exc
         session.add(AudioCache(hash=digest, voice=voice, chars=len(text)))
         await session.commit()
-    return FileResponse(path, media_type="audio/wav", filename=f"{digest[:12]}.wav")
+    return FileResponse(path, media_type="audio/mpeg", filename=f"{digest[:12]}.mp3")

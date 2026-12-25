@@ -5,11 +5,12 @@ from typing import Literal
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import SessionDep, UserDep
-from app.db.models import Character, User
+from app.api.deps import SessionDep, UserDep, get_active_campaign, get_active_character, set_active_campaign
+from app.api.slots import MAX_SLOTS
+from app.db.models import Campaign, Character, User
 from app.game.combat import xp_to_next
 from app.game.dice import DiceError, roll_check, roll_dice
 from app.game.rules import ABILITIES, ARCHETYPES, DIFFICULTIES, ability_modifier, new_character
@@ -59,7 +60,7 @@ def character_sheet(character: Character) -> dict:
 
 
 async def _get_character(user: User, session: AsyncSession) -> Character | None:
-    return (await session.execute(select(Character).where(Character.user_id == user.id))).scalar_one_or_none()
+    return await get_active_character(user, session)
 
 
 @router.get("/rules")
@@ -74,14 +75,25 @@ async def rules() -> dict:
 
 @router.post("/character", status_code=201)
 async def create_character(body: CharacterCreate, user: UserDep, session: SessionDep) -> dict:
-    """Create the user's character (one per user in the MVP)."""
-    if await _get_character(user, session) is not None:
-        raise HTTPException(status_code=409, detail="персонаж уже создан")
+    """Create a character in the active empty slot (or start a new slot if none)."""
     try:
         fields = new_character(body.name, body.archetype, body.backstory, body.difficulty)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-    character = Character(user_id=user.id, **fields)
+    campaign = await get_active_campaign(user, session)
+    if campaign is not None:
+        if await _get_character(user, session) is not None:
+            raise HTTPException(status_code=409, detail="персонаж уже создан")
+    else:
+        count = (await session.execute(select(func.count(Campaign.id)).where(Campaign.user_id == user.id))).scalar_one()
+        if count >= MAX_SLOTS:
+            raise HTTPException(status_code=409, detail=f"достигнут лимит игр ({MAX_SLOTS}) — удали одну")
+        campaign = Campaign(user_id=user.id, name=body.name)
+        session.add(campaign)
+        await session.flush()
+        await set_active_campaign(user, campaign.id, session)
+    character = Character(campaign_id=campaign.id, **fields)
+    campaign.name = body.name
     session.add(character)
     await session.commit()
     return character_sheet(character)

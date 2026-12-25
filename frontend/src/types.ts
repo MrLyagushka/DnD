@@ -121,7 +121,33 @@ export interface ChatMessage {
 
 export interface HistoryResponse {
   messages: ChatMessage[]
-  model_mode: string
+}
+
+export interface SlotCharacter {
+  name: string
+  archetype_name: string
+  level: number
+  hp: number
+  max_hp: number
+}
+
+export interface SlotInfo {
+  id: number
+  name: string
+  active: boolean
+  character: SlotCharacter | null
+  last_played: string | null
+}
+
+export interface SlotsResponse {
+  slots: SlotInfo[]
+  max_slots: number
+}
+
+export interface UserSettings {
+  tts_voice: string
+  tts_speed: number
+  voices: string[]
 }
 
 export interface VoiceStatus {
@@ -129,6 +155,7 @@ export interface VoiceStatus {
   chars_used: number
   char_cap: number
   voice: string
+  speed: number
   stt_configured: boolean
 }
 

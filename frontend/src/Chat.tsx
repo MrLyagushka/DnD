@@ -2,12 +2,6 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, apiBlob, apiForm, apiStream } from './api'
 import type { CharacterSheet, ChatMessage, GameCard, HistoryResponse, VoiceStatus } from './types'
 
-const MODEL_MODES: Record<string, string> = {
-  standard: 'Стандарт',
-  economy: 'Эконом',
-  quality: 'Качество',
-}
-
 function CardView({ card }: { card: GameCard }) {
   if (card.kind === 'check') {
     const label = card.critical ? 'Критический успех!' : card.fumble ? 'Критический провал!' : card.success ? 'Успех' : 'Неудача'
@@ -111,7 +105,6 @@ interface ChatProps {
 function Chat({ sheet, onSheetUpdate }: ChatProps) {
   const [messages, setMessages] = useState<ChatMessage[]>([])
   const [loaded, setLoaded] = useState(false)
-  const [modelMode, setModelMode] = useState('standard')
   const [input, setInput] = useState('')
   const [busy, setBusy] = useState(false)
   const [streamText, setStreamText] = useState('')
@@ -317,7 +310,6 @@ function Chat({ sheet, onSheetUpdate }: ChatProps) {
     api<HistoryResponse>('/api/game/history')
       .then((history) => {
         setMessages(history.messages)
-        setModelMode(history.model_mode)
         setLoaded(true)
         if (history.messages.length === 0) void send('')
       })
@@ -326,15 +318,6 @@ function Chat({ sheet, onSheetUpdate }: ChatProps) {
         setLoaded(true)
       })
   }, [send])
-
-  const changeMode = async (mode: string) => {
-    setModelMode(mode)
-    try {
-      await api('/api/game/settings', { method: 'PUT', body: JSON.stringify({ model_mode: mode }) })
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Не удалось переключить модель')
-    }
-  }
 
   const submit = () => {
     const text = input.trim()
@@ -347,17 +330,6 @@ function Chat({ sheet, onSheetUpdate }: ChatProps) {
     <section className="card chat">
       <div className="chat-header">
         <h2 className="card-title">🕯️ Рассказчик</h2>
-        <select
-          className="input chat-mode"
-          value={modelMode}
-          disabled={busy}
-          onChange={(e) => void changeMode(e.target.value)}
-          title="Модель рассказчика"
-        >
-          {Object.entries(MODEL_MODES).map(([key, label]) => (
-            <option key={key} value={key}>{label}</option>
-          ))}
-        </select>
       </div>
 
       <div

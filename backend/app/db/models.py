@@ -2,7 +2,7 @@
 
 from datetime import datetime
 
-from sqlalchemy import JSON, BigInteger, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint, func
+from sqlalchemy import JSON, BigInteger, DateTime, Float, ForeignKey, Integer, String, Text, UniqueConstraint, func
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.database import Base
@@ -20,12 +20,12 @@ class User(Base):
 
 
 class Character(Base):
-    """A player character of the demo system (one per user in the MVP)."""
+    """A player character of the demo system (one per game slot)."""
 
     __tablename__ = "characters"
 
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
-    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), unique=True, index=True)
+    campaign_id: Mapped[int] = mapped_column(ForeignKey("campaigns.id"), unique=True, index=True)
     name: Mapped[str] = mapped_column(String(40))
     archetype: Mapped[str] = mapped_column(String(20))
     backstory: Mapped[str] = mapped_column(Text, default="")
@@ -41,14 +41,26 @@ class Character(Base):
 
 
 class Campaign(Base):
-    """A user's campaign (one per user in the MVP)."""
+    """A game slot: one campaign per slot, several slots per user."""
 
     __tablename__ = "campaigns"
 
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
-    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), unique=True, index=True)
-    model_mode: Mapped[str] = mapped_column(String(10), default="standard")
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    name: Mapped[str] = mapped_column(String(60), default="Кампания")
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+
+
+class UserSettings(Base):
+    """Per-user preferences: active game slot and TTS voice/speed (NULL = server defaults)."""
+
+    __tablename__ = "user_settings"
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), unique=True, index=True)
+    active_campaign_id: Mapped[int | None] = mapped_column(Integer, default=None)
+    tts_voice: Mapped[str | None] = mapped_column(String(32), default=None)
+    tts_speed: Mapped[float | None] = mapped_column(Float, default=None)
 
 
 class Message(Base):

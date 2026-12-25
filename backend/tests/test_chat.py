@@ -160,17 +160,14 @@ async def test_intro_turn_with_tools(tmp_path: Path) -> None:
         assert "механика" in llm.calls[2]["messages"][-2]["content"]
 
 
-async def test_second_turn_uses_history_and_model_mode(tmp_path: Path) -> None:
+async def test_second_turn_uses_history_and_env_model(tmp_path: Path) -> None:
     llm = FakeLLM([[text_chunk("Пролог.")], [text_chunk("Продолжение.")]])
     async with chat_client(tmp_path, llm) as (client, _app):
         await create_character(client)
         await client.post("/api/game/turn", json={"text": ""}, headers=AUTH)
 
-        settings = await client.put("/api/game/settings", json={"model_mode": "economy"}, headers=AUTH)
-        assert settings.json() == {"model_mode": "economy"}
-
         await client.post("/api/game/turn", json={"text": "Осматриваюсь"}, headers=AUTH)
-        assert llm.calls[-1]["model"] == "qwen/qwen3.7-flash"
+        assert llm.calls[-1]["model"] == "qwen/qwen3.8-flash"
         contents = [m["content"] for m in llm.calls[-1]["messages"]]
         assert "Пролог." in contents and "Осматриваюсь" in contents
 
@@ -192,7 +189,7 @@ async def test_llm_error_keeps_user_message(tmp_path: Path) -> None:
 async def test_history_empty_without_campaign(tmp_path: Path) -> None:
     async with chat_client(tmp_path, FakeLLM([])) as (client, _app):
         history = (await client.get("/api/game/history", headers=AUTH)).json()
-        assert history == {"messages": [], "model_mode": "standard"}
+        assert history == {"messages": []}
 
 
 def test_system_prompt_language_and_fairness() -> None:

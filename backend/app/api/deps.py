@@ -8,7 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.auth import AuthError, validate_init_data
-from app.db.models import User
+from app.db.models import Campaign, Character, User, UserSettings
 
 
 async def get_session(request: Request) -> AsyncIterator[AsyncSession]:
@@ -46,3 +46,42 @@ async def get_current_user(request: Request, session: SessionDep) -> User:
 
 
 UserDep = Annotated[User, Depends(get_current_user)]
+
+
+async def get_user_settings(user: User, session: AsyncSession) -> UserSettings:
+    """Return (creating if needed) the user's preferences row."""
+    row = (await session.execute(select(UserSettings).where(UserSettings.user_id == user.id))).scalar_one_or_none()
+    if row is None:
+        row = UserSettings(user_id=user.id)
+        session.add(row)
+        await session.commit()
+    return row
+
+
+async def set_active_campaign(user: User, campaign_id: int | None, session: AsyncSession) -> None:
+    row = await get_user_settings(user, session)
+    row.active_campaign_id = campaign_id
+    await session.commit()
+
+
+async def get_active_campaign(user: User, session: AsyncSession) -> Campaign | None:
+    """The user's active game slot; falls back to the newest campaign (legacy users)."""
+    row = await get_user_settings(user, session)
+    if row.active_campaign_id is not None:
+        campaign = await session.get(Campaign, row.active_campaign_id)
+        if campaign is not None and campaign.user_id == user.id:
+            return campaign
+    campaign = (
+        await session.execute(select(Campaign).where(Campaign.user_id == user.id).order_by(Campaign.id.desc()).limit(1))
+    ).scalar_one_or_none()
+    if campaign is not None:
+        row.active_campaign_id = campaign.id
+        await session.commit()
+    return campaign
+
+
+async def get_active_character(user: User, session: AsyncSession) -> Character | None:
+    campaign = await get_active_campaign(user, session)
+    if campaign is None:
+        return None
+    return (await session.execute(select(Character).where(Character.campaign_id == campaign.id))).scalar_one_or_none()

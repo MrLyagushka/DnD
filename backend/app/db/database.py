@@ -1,7 +1,8 @@
-"""Async SQLite engine and schema bootstrap."""
+"""Async SQLite engine and schema bootstrap (incl. legacy one-game-per-user migration)."""
 
 from pathlib import Path
 
+from sqlalchemy import inspect, text
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 from sqlalchemy.orm import DeclarativeBase
 
@@ -16,7 +17,51 @@ def make_engine(data_dir: str) -> AsyncEngine:
     return create_async_engine(f"sqlite+aiosqlite:///{data_dir}/app.db")
 
 
+def _rename_legacy(sync_conn) -> None:
+    """Old schema: characters.user_id unique, no campaign_id. SQLite cannot drop the
+    unique constraint in place, so the tables are renamed and rebuilt by create_all."""
+    insp = inspect(sync_conn)
+    if "characters" in insp.get_table_names():
+        columns = {c["name"] for c in insp.get_columns("characters")}
+        if "campaign_id" not in columns:
+            sync_conn.execute(text("ALTER TABLE characters RENAME TO characters_legacy"))
+            sync_conn.execute(text("ALTER TABLE campaigns RENAME TO campaigns_legacy"))
+
+
+def _copy_legacy(sync_conn) -> None:
+    """Move legacy rows into the slot schema, preserving ids so history stays linked."""
+    if "characters_legacy" not in inspect(sync_conn).get_table_names():
+        return
+    sync_conn.execute(
+        text(
+            "INSERT INTO campaigns (id, user_id, name, created_at) "
+            "SELECT c.id, c.user_id, COALESCE(ch.name, 'Кампания'), c.created_at "
+            "FROM campaigns_legacy c LEFT JOIN characters_legacy ch ON ch.user_id = c.user_id"
+        )
+    )
+    sync_conn.execute(
+        text(
+            "INSERT INTO campaigns (user_id, name, created_at) "
+            "SELECT ch.user_id, ch.name, ch.created_at FROM characters_legacy ch "
+            "WHERE ch.user_id NOT IN (SELECT user_id FROM campaigns_legacy)"
+        )
+    )
+    sync_conn.execute(
+        text(
+            "INSERT INTO characters (id, campaign_id, name, archetype, backstory, difficulty, stats, "
+            "hp, max_hp, level, xp, abilities, inventory, created_at) "
+            "SELECT ch.id, c.id, ch.name, ch.archetype, ch.backstory, ch.difficulty, ch.stats, "
+            "ch.hp, ch.max_hp, ch.level, ch.xp, ch.abilities, ch.inventory, ch.created_at "
+            "FROM characters_legacy ch JOIN campaigns c ON c.user_id = ch.user_id"
+        )
+    )
+    sync_conn.execute(text("DROP TABLE characters_legacy"))
+    sync_conn.execute(text("DROP TABLE campaigns_legacy"))
+
+
 async def init_db(engine: AsyncEngine) -> None:
-    """Create all tables that do not exist yet."""
+    """Create missing tables; migrate the legacy single-game schema once if detected."""
     async with engine.begin() as conn:
+        await conn.run_sync(_rename_legacy)
         await conn.run_sync(Base.metadata.create_all)
+        await conn.run_sync(_copy_legacy)

@@ -15,9 +15,7 @@ dependencies = [
     "sqlalchemy[asyncio]>=2",
     "aiosqlite",
     "openai>=1.50",
-    # torch ставится CPU-колесом (make venv / Dockerfile): обычный pip тянет CUDA-версию на несколько ГБ
-    "torch>=2,<3",
-    "numpy",
+    "httpx",
     "python-multipart",
 ]
 
