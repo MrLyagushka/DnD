@@ -63,7 +63,9 @@ function Chat({ sheet, onSheetUpdate }: ChatProps) {
   const [streamText, setStreamText] = useState('')
   const [liveCards, setLiveCards] = useState<GameCard[]>([])
   const [error, setError] = useState('')
-  const bottomRef = useRef<HTMLDivElement>(null)
+  const logRef = useRef<HTMLDivElement>(null)
+  const stickRef = useRef(true)
+  const [pinned, setPinned] = useState(true)
   const introStarted = useRef(false)
   const [voiceStatus, setVoiceStatus] = useState<VoiceStatus | null>(null)
   const [autoVoice, setAutoVoice] = useState(() => localStorage.getItem('dnd-autovoice') === '1')
@@ -163,12 +165,38 @@ function Chat({ sheet, onSheetUpdate }: ChatProps) {
     return stopAudio
   }, [stopAudio])
 
+  const scrollToEnd = useCallback((smooth = false) => {
+    const el = logRef.current
+    if (el) el.scrollTo({ top: el.scrollHeight, behavior: smooth ? 'smooth' : 'auto' })
+  }, [])
+
+  const onLogScroll = () => {
+    const el = logRef.current
+    if (!el) return
+    const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 40
+    stickRef.current = atBottom
+    setPinned(atBottom)
+  }
+
+  const jumpToBottom = () => {
+    stickRef.current = true
+    setPinned(true)
+    scrollToEnd(true)
+  }
+
+  useEffect(() => {
+    if (stickRef.current) scrollToEnd()
+  }, [messages, streamText, liveCards, scrollToEnd])
+
   const send = useCallback(
     async (text: string) => {
       setBusy(true)
       setError('')
       setStreamText('')
       setLiveCards([])
+      stickRef.current = true
+      setPinned(true)
+      scrollToEnd()
       let streamError = ''
       try {
         await apiStream('/api/game/turn', { text }, (event) => {
@@ -190,7 +218,7 @@ function Chat({ sheet, onSheetUpdate }: ChatProps) {
         setLiveCards([])
       }
     },
-    [onSheetUpdate, playMessage],
+    [onSheetUpdate, playMessage, scrollToEnd],
   )
 
   useEffect(() => {
@@ -208,10 +236,6 @@ function Chat({ sheet, onSheetUpdate }: ChatProps) {
         setLoaded(true)
       })
   }, [send])
-
-  useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: 'smooth' })
-  }, [messages, streamText, liveCards])
 
   const changeMode = async (mode: string) => {
     setModelMode(mode)
@@ -246,7 +270,7 @@ function Chat({ sheet, onSheetUpdate }: ChatProps) {
         </select>
       </div>
 
-      <div className="chat-log">
+      <div className="chat-log" ref={logRef} onScroll={onLogScroll}>
         {!loaded && <p>Открываем книгу приключений…</p>}
         {messages.map((m) => (
           <div key={m.id} className={`chat-msg chat-msg-${m.role}`}>
@@ -275,8 +299,13 @@ function Chat({ sheet, onSheetUpdate }: ChatProps) {
           </div>
         )}
         {busy && !streamText && liveCards.length === 0 && <p className="chat-thinking">Рассказчик думает…</p>}
-        <div ref={bottomRef} />
       </div>
+
+      {!pinned && (
+        <button type="button" className="btn scroll-down" onClick={jumpToBottom}>
+          ↓ к последним сообщениям
+        </button>
+      )}
 
       {error && <p className="status status-error">{error}</p>}
 
