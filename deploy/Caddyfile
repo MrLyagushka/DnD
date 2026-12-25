@@ -1,7 +1,8 @@
 # Сниппет для СИСТЕМНОГО Caddy на VPS (контейнерного Caddy у нас нет).
 # Добавь этот блок в /etc/caddy/Caddyfile (замени домен на свой),
 # затем: systemctl reload caddy. HTTPS Caddy получит сам.
+# Порт = APP_PORT из .env (по умолчанию 8001; 8000 на VPS занят другим проектом).
 dnd.example.com {
 	encode gzip
-	reverse_proxy 127.0.0.1:8000
+	reverse_proxy 127.0.0.1:8001
 }

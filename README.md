@@ -8,7 +8,7 @@ Telegram-бот + Web App для игры в DnD: рассказчик и все
 
 - Backend: Python 3.12, FastAPI + aiogram 3 (webhook в одном процессе), SQLAlchemy 2 async + SQLite
 - Frontend: Vite + React 18 + TypeScript, Telegram Web App SDK
-- Деплой: Docker (только app) + системный Caddy VPS (авто-HTTPS, reverse_proxy на 127.0.0.1:8000)
+- Деплой: Docker (только app) + системный Caddy VPS (авто-HTTPS, reverse_proxy на 127.0.0.1:${APP_PORT:-8001})
 
 ## Локальная разработка (NixOS)
 
@@ -53,7 +53,7 @@ nix-shell -p ruff --run 'ruff check backend && ruff format --check backend'
 
 1. Домен: A-запись на IP сервера; порты 80/443 открыты.
 2. На сервере: docker + compose plugin, склонировать репозиторий, заполнить `.env`.
-3. Системный Caddy (уже установлен как служба): добавить блок из `deploy/Caddyfile` в `/etc/caddy/Caddyfile` (заменив домен), затем `systemctl reload caddy`. Контейнерного Caddy у нас нет — app слушает только `127.0.0.1:8000`.
+3. Системный Caddy (уже установлен как служба): добавить блок из `deploy/Caddyfile` в `/etc/caddy/Caddyfile` (заменив домен), затем `systemctl reload caddy`. Контейнерного Caddy у нас нет — app слушает только `127.0.0.1:8001` (порт меняется через `APP_PORT` в `.env`; 8000 на VPS занят другим проектом).
 4. `bash deploy/deploy.sh` — соберёт образ, поднимет app, проверит `/api/health` и зарегистрирует webhook бота.
 
 **Фронтенд на сервере НЕ собирается** (VPS от этого ложится): статика собирается на ноуте (`make build` → `deploy/web`) и лежит в git. После любых изменений фронта — `make build` на ноуте, закоммитить `deploy/web`, на сервере `git pull && bash deploy/deploy.sh`.

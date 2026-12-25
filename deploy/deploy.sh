@@ -26,11 +26,12 @@ fi
 
 docker compose up -d --build
 
+app_port="${APP_PORT:-8001}"
 for _ in $(seq 1 30); do
-  curl -fsS http://127.0.0.1:8000/api/health >/dev/null 2>&1 && break
+  curl -fsS "http://127.0.0.1:${app_port}/api/health" >/dev/null 2>&1 && break
   sleep 1
 done
-curl -fsS http://127.0.0.1:8000/api/health
+curl -fsS "http://127.0.0.1:${app_port}/api/health"
 echo
 
 secret_args=()
@@ -42,5 +43,5 @@ curl -fsS "https://api.telegram.org/bot${BOT_TOKEN}/setWebhook" \
   --data-urlencode "allowed_updates=[\"message\"]" \
   "${secret_args[@]}"
 echo
-echo "Готово: app на 127.0.0.1:8000, webhook https://${DOMAIN}/bot"
-echo "Если ещё не сделано: добавь блок из deploy/Caddyfile в /etc/caddy/Caddyfile (домен ${DOMAIN}) и выполни: systemctl reload caddy"
+echo "Готово: app на 127.0.0.1:${app_port}, webhook https://${DOMAIN}/bot"
+echo "Если ещё не сделано: добавь блок из deploy/Caddyfile в /etc/caddy/Caddyfile (домен ${DOMAIN}, порт ${app_port}) и выполни: systemctl reload caddy"

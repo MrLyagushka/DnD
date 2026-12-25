@@ -10,7 +10,7 @@ services:
       STATIC_DIR: /app/static
       DATA_DIR: /app/data
     ports:
-      - "127.0.0.1:8000:8000"
+      - "127.0.0.1:${APP_PORT:-8001}:8000"
     volumes:
       - ../data:/app/data
     restart: unless-stopped
