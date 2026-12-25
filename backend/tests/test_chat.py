@@ -11,6 +11,7 @@ from fastapi import FastAPI
 
 from app.config import Settings
 from app.llm.prompts import build_system_prompt
+from app.llm.tools import StreamSanitizer
 from app.main import create_app
 from tests.test_auth import BOT_TOKEN, base_fields, make_init_data
 
@@ -203,6 +204,26 @@ def test_system_prompt_language_and_fairness() -> None:
     assert "ОБЯЗАТЕЛЬНО вызови roll_check" in prompt
     assert "НЕ предлагай варианты действий" in prompt
     assert "НИКОГДА не выводи её" in prompt
+    assert "Что ты будешь делать?" in prompt
+    assert "не создаёт меч" in prompt
+    assert "*call_tool*" in prompt
+    assert prompt.rstrip().endswith("без *call_tool* и имён инструментов.")
+
+
+def test_stream_sanitizer_holds_partial_markers() -> None:
+    san = StreamSanitizer()
+    assert san.feed("Страж хмурится. *call_") == "Страж хмурится. "
+    assert san.feed("tool* Он молчит.") == " Он молчит."
+    assert san.flush() == ""
+
+    san = StreamSanitizer()
+    assert san.feed("Дверь скрипит.\n[механика: проверка") == "Дверь скрипит.\n"
+    assert san.feed(" внимательности: d20=12 — успех]") == ""
+    assert san.flush() == ""
+
+    san = StreamSanitizer()
+    assert san.feed("Обрыв на полуслове [механика: проверка") == "Обрыв на полуслове "
+    assert san.flush() == ""
 
 
 async def test_mechanics_annotation_stripped_from_reply(tmp_path: Path) -> None:
@@ -212,3 +233,16 @@ async def test_mechanics_annotation_stripped_from_reply(tmp_path: Path) -> None:
         await client.post("/api/game/turn", json={"text": "Осматриваюсь"}, headers=AUTH)
         history = (await client.get("/api/game/history", headers=AUTH)).json()
         assert history["messages"][-1]["content"] == "Дверь скрипит."
+
+
+async def test_call_tool_marker_stripped_from_stream_and_reply(tmp_path: Path) -> None:
+    llm = FakeLLM([[text_chunk("Страж хмурится. *call_"), text_chunk("tool* Он молчит.")]])
+    async with chat_client(tmp_path, llm) as (client, _app):
+        await create_character(client)
+        response = await client.post("/api/game/turn", json={"text": "Осматриваюсь"}, headers=AUTH)
+        events = sse_events(response.text)
+        streamed = "".join(e["text"] for e in events if e["type"] == "delta")
+        assert "call_tool" not in streamed
+        assert "Страж хмурится." in streamed and "Он молчит." in streamed
+        history = (await client.get("/api/game/history", headers=AUTH)).json()
+        assert "call_tool" not in history["messages"][-1]["content"]

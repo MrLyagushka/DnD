@@ -10,7 +10,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.game import character_sheet
 from app.db.models import Campaign, Character, Message, WorldFact
 from app.llm.prompts import INTRO_INSTRUCTION, INTRO_TEXT, build_system_prompt
-from app.llm.tools import TOOLS, cards_summary, execute_tool, strip_mechanics, tool_call_message, tool_result_message
+from app.llm.tools import (
+    TOOLS,
+    StreamSanitizer,
+    cards_summary,
+    execute_tool,
+    strip_mechanics,
+    tool_call_message,
+    tool_result_message,
+)
 from app.memory.summarizer import RAW_WINDOW, fit_prompt_budget, maintain_memory, memory_block
 
 logger = logging.getLogger(__name__)
@@ -86,6 +94,7 @@ async def run_turn(
         if round_no < MAX_TOOL_ROUNDS:
             kwargs["tools"] = TOOLS
         stream = await llm.chat.completions.create(**kwargs)
+        sanitizer = StreamSanitizer()
         round_text: list[str] = []
         calls: dict[int, dict] = {}
         async for chunk in stream:
@@ -95,10 +104,16 @@ async def run_turn(
             if delta is None:
                 continue
             if delta.content:
-                round_text.append(delta.content)
-                yield {"type": "delta", "text": delta.content}
+                piece = sanitizer.feed(delta.content)
+                if piece:
+                    round_text.append(piece)
+                    yield {"type": "delta", "text": piece}
             for tc in delta.tool_calls or []:
                 _accumulate_tool_call(calls.setdefault(tc.index, {"id": "", "name": "", "arguments": ""}), tc)
+        tail = sanitizer.flush()
+        if tail:
+            round_text.append(tail)
+            yield {"type": "delta", "text": tail}
         text = "".join(round_text)
         if text:
             text_parts.append(text)

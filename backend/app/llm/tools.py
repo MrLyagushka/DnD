@@ -225,9 +225,41 @@ def cards_summary(cards: list[dict]) -> str:
     return "; ".join(parts)
 
 
+_MARKER_RE = re.compile(r"\n*\[механика:[^\]]*\]|\*+call_tool\*+|call_tool")
+_MARKER_STARTS = ("[механика:", "*call_tool", "call_tool")
+
+
 def strip_mechanics(text: str) -> str:
-    """Remove the internal [механика: …] recap marker that the model copies from history."""
-    return re.sub(r"\n*\[механика:[^\]]*\]", "", text).strip()
+    """Remove internal markers the model leaks into prose: [механика: …] and pseudo tool calls (*call_tool*)."""
+    return _MARKER_RE.sub("", text).strip()
+
+
+class StreamSanitizer:
+    """Фильтрует служебные маркеры из стрима: незавершённый кусок маркера придерживается до следующего чанка."""
+
+    def __init__(self) -> None:
+        self._buf = ""
+
+    def feed(self, text: str) -> str:
+        self._buf = _MARKER_RE.sub("", self._buf + text)
+        cut = len(self._buf)
+        for start in _MARKER_STARTS:
+            i = self._buf.find(start)
+            if i != -1:
+                cut = min(cut, i)
+            for k in range(1, len(start)):
+                if self._buf.endswith(start[:k]):
+                    cut = min(cut, len(self._buf) - k)
+        emit, self._buf = self._buf[:cut], self._buf[cut:]
+        return emit
+
+    def flush(self) -> str:
+        buf, self._buf = self._buf, ""
+        for start in _MARKER_STARTS:
+            i = buf.find(start)
+            if i != -1:
+                buf = buf[:i]
+        return _MARKER_RE.sub("", buf)
 
 
 def tool_call_message(calls: list[dict], text: str) -> dict:
