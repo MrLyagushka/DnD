@@ -65,6 +65,7 @@ function Chat({ sheet, onSheetUpdate }: ChatProps) {
   const [error, setError] = useState('')
   const logRef = useRef<HTMLDivElement>(null)
   const stickRef = useRef(true)
+  const jumpingRef = useRef(false)
   const [pinned, setPinned] = useState(true)
   const introStarted = useRef(false)
   const [voiceStatus, setVoiceStatus] = useState<VoiceStatus | null>(null)
@@ -174,11 +175,16 @@ function Chat({ sheet, onSheetUpdate }: ChatProps) {
     const el = logRef.current
     if (!el) return
     const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 40
+    if (jumpingRef.current) {
+      if (atBottom) jumpingRef.current = false
+      return
+    }
     stickRef.current = atBottom
     setPinned(atBottom)
   }
 
   const jumpToBottom = () => {
+    jumpingRef.current = true
     stickRef.current = true
     setPinned(true)
     scrollToEnd(true)
@@ -273,7 +279,14 @@ function Chat({ sheet, onSheetUpdate }: ChatProps) {
         </select>
       </div>
 
-      <div className="chat-log" ref={logRef} onScroll={onLogScroll}>
+      <div
+        className="chat-log"
+        ref={logRef}
+        onScroll={onLogScroll}
+        onPointerDown={() => {
+          jumpingRef.current = false
+        }}
+      >
         {!loaded && <p>Открываем книгу приключений…</p>}
         {messages.map((m) => (
           <div key={m.id} className={`chat-msg chat-msg-${m.role}`}>
