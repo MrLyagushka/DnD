@@ -44,6 +44,44 @@ body {
   gap: 16px;
 }
 
+/* Игровой экран: всё закреплено в viewport, скроллится только лог чата / лист. */
+.app-game {
+  height: 100vh;
+  height: 100dvh;
+  overflow: hidden;
+  overscroll-behavior: none;
+  padding: calc(8px + env(safe-area-inset-top)) 12px
+    calc(8px + env(safe-area-inset-bottom));
+  gap: 8px;
+}
+
+.topbar {
+  flex: none;
+}
+
+.game-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.sheet-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 4px;
+}
+
+.sheet-hint {
+  font-size: 0.85rem;
+  opacity: 0.75;
+}
+
 .greeting {
   margin: 0;
   font-size: 1.6rem;
@@ -207,21 +245,12 @@ textarea.input {
 }
 
 .stat-cell {
-  appearance: none;
-  border: 2px solid transparent;
   border-radius: 12px;
   background: var(--bg);
-  color: var(--text);
-  font: inherit;
   padding: 8px 4px;
-  cursor: pointer;
   display: flex;
   flex-direction: column;
   align-items: center;
-}
-
-.stat-cell.selected {
-  border-color: var(--error);
 }
 
 .stat-name {
@@ -247,35 +276,6 @@ textarea.input {
 
 .inventory {
   font-size: 0.9rem;
-}
-
-.roll-controls {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  margin-bottom: 14px;
-}
-
-.check-line {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 0.9rem;
-}
-
-.roll-result {
-  border-radius: 12px;
-  background: var(--bg);
-  padding: 10px 12px;
-  margin-top: 8px;
-}
-
-.roll-result.fail {
-  opacity: 0.9;
-}
-
-.roll-title {
-  font-size: 0.92rem;
 }
 
 @keyframes fade-in {
@@ -312,6 +312,8 @@ textarea.input {
 }
 
 .chat {
+  flex: 1;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -331,11 +333,13 @@ textarea.input {
 }
 
 .chat-log {
+  flex: 1;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   gap: 10px;
-  max-height: 55vh;
   overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 4px;
 }
 
@@ -371,12 +375,16 @@ textarea.input {
 }
 
 .game-card {
-  margin-top: 8px;
+  margin: 0 0 8px;
   padding: 8px 10px;
   border: 1px dashed var(--accent);
   border-radius: 12px;
   font-size: 0.88rem;
   background: rgba(255, 255, 255, 0.5);
+}
+
+.game-card:last-child {
+  margin-bottom: 0;
 }
 
 .game-card-fact {

@@ -151,10 +151,10 @@ function Chat({ sheet, onSheetUpdate }: ChatProps) {
         {!loaded && <p>Открываем книгу приключений…</p>}
         {messages.map((m) => (
           <div key={m.id} className={`chat-msg chat-msg-${m.role}`}>
-            <p className="chat-text">{m.content}</p>
             {m.cards.map((card, i) => (
               <CardView key={i} card={card} />
             ))}
+            <p className="chat-text">{m.content}</p>
           </div>
         ))}
         {busy && (streamText || liveCards.length > 0) && (

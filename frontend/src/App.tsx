@@ -44,9 +44,13 @@ function App() {
   const name = tg?.initDataUnsafe.user?.first_name || 'путник'
 
   return (
-    <main className="app">
-      <h1 className="greeting">Привет, {name}!</h1>
-      <p className="subtitle">Simple DnD — уютные приключения с ИИ-рассказчиком</p>
+    <main className={`app${screen === 'game' ? ' app-game' : ''}`}>
+      {screen !== 'game' && (
+        <>
+          <h1 className="greeting">Привет, {name}!</h1>
+          <p className="subtitle">Simple DnD — уютные приключения с ИИ-рассказчиком</p>
+        </>
+      )}
 
       {screen === 'loading' && <section className="card"><p>Загружаем приключение…</p></section>}
 
@@ -76,7 +80,7 @@ function App() {
 
       {screen === 'game' && sheet && (
         <>
-          <nav className="tabs">
+          <nav className="tabs topbar">
             <button
               type="button"
               className={`tab ${tab === 'chat' ? 'tab-active' : ''}`}
@@ -92,25 +96,36 @@ function App() {
               📜 Лист
             </button>
           </nav>
-          {tab === 'chat' && <Chat sheet={sheet} onSheetUpdate={setSheet} />}
-          {tab === 'sheet' && (
-            <Sheet
-              sheet={sheet}
-              abilityNames={rules?.abilities ?? {}}
-              difficultyNames={rules?.difficulties ?? {}}
-            />
-          )}
+          <div className="game-body">
+            {tab === 'chat' && <Chat sheet={sheet} onSheetUpdate={setSheet} />}
+            {tab === 'sheet' && (
+              <div className="sheet-scroll">
+                <Sheet
+                  sheet={sheet}
+                  abilityNames={rules?.abilities ?? {}}
+                  difficultyNames={rules?.difficulties ?? {}}
+                />
+                <button className="btn" type="button" disabled title="Правила DnD 5e появятся на следующих этапах">
+                  DnD 5e — скоро будет
+                </button>
+              </div>
+            )}
+          </div>
         </>
       )}
 
-      <section className="card">
-        <h2 className="card-title">Дальше</h2>
-        <p>На следующих этапах: память долгих кампаний, голос и бой.</p>
-      </section>
+      {screen !== 'game' && (
+        <>
+          <section className="card">
+            <h2 className="card-title">Дальше</h2>
+            <p>На следующих этапах: голос и бой.</p>
+          </section>
 
-      <button className="btn" type="button" disabled title="Правила DnD 5e появятся на следующих этапах">
-        DnD 5e — скоро будет
-      </button>
+          <button className="btn" type="button" disabled title="Правила DnD 5e появятся на следующих этапах">
+            DnD 5e — скоро будет
+          </button>
+        </>
+      )}
     </main>
   )
 }
