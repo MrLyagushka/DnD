@@ -124,8 +124,13 @@ function Chat({ sheet, onSheetUpdate }: ChatProps) {
   const startRecording = async () => {
     if (busy || recording || sttBusy) return
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
-      const rec = new MediaRecorder(stream)
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+      })
+      const options: MediaRecorderOptions = { audioBitsPerSecond: 128_000 }
+      if (MediaRecorder.isTypeSupported('audio/webm;codecs=opus')) options.mimeType = 'audio/webm;codecs=opus'
+      const rec = new MediaRecorder(stream, options)
+      const startedAt = Date.now()
       chunksRef.current = []
       rec.ondataavailable = (e) => {
         if (e.data.size) chunksRef.current.push(e.data)
@@ -133,6 +138,10 @@ function Chat({ sheet, onSheetUpdate }: ChatProps) {
       rec.onstop = async () => {
         stream.getTracks().forEach((t) => t.stop())
         setRecording(false)
+        if (Date.now() - startedAt < 700) {
+          setError('Слишком короткая запись — зажми 🎤 и говори, пока держишь')
+          return
+        }
         const blob = new Blob(chunksRef.current, { type: rec.mimeType || 'audio/webm' })
         if (!blob.size) return
         setSttBusy(true)
@@ -148,7 +157,7 @@ function Chat({ sheet, onSheetUpdate }: ChatProps) {
         }
       }
       recorderRef.current = rec
-      rec.start()
+      rec.start(250)
       setRecording(true)
     } catch {
       setError('Микрофон недоступен — разреши доступ к микрофону')

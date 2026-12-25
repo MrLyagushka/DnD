@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.game import character_sheet
 from app.db.models import Campaign, Character, Message, WorldFact
 from app.llm.prompts import INTRO_INSTRUCTION, INTRO_TEXT, build_system_prompt
-from app.llm.tools import TOOLS, cards_summary, execute_tool, tool_call_message, tool_result_message
+from app.llm.tools import TOOLS, cards_summary, execute_tool, strip_mechanics, tool_call_message, tool_result_message
 from app.memory.summarizer import RAW_WINDOW, fit_prompt_budget, maintain_memory, memory_block
 
 logger = logging.getLogger(__name__)
@@ -31,7 +31,7 @@ async def _history_messages(session: AsyncSession, campaign_id: int) -> list[dic
     )
     messages = []
     for row in reversed(rows):
-        content = row.content
+        content = strip_mechanics(row.content)
         if row.role == "assistant" and row.cards:
             content += f"\n[механика: {cards_summary(row.cards)}]"
         messages.append({"role": row.role, "content": content})
@@ -117,7 +117,9 @@ async def run_turn(
                 yield {"type": "card", "card": card}
             messages.append(tool_result_message(call["id"], result))
 
-    assistant = Message(campaign_id=campaign.id, role="assistant", content="\n".join(text_parts).strip(), cards=cards)
+    assistant = Message(
+        campaign_id=campaign.id, role="assistant", content=strip_mechanics("\n".join(text_parts)), cards=cards
+    )
     session.add(assistant)
     await session.commit()
     yield {"type": "done", "message_id": assistant.id, "character": character_sheet(character)}

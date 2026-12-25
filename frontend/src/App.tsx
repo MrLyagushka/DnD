@@ -97,7 +97,10 @@ function App() {
             </button>
           </nav>
           <div className="game-body">
-            {tab === 'chat' && <Chat sheet={sheet} onSheetUpdate={setSheet} />}
+            {/* Чат не размонтируем при смене вкладки, иначе стрим генерации теряется */}
+            <div className={`chat-pane${tab === 'chat' ? '' : ' chat-pane-hidden'}`}>
+              <Chat sheet={sheet} onSheetUpdate={setSheet} />
+            </div>
             {tab === 'sheet' && (
               <div className="sheet-scroll">
                 <Sheet

@@ -5,6 +5,7 @@ chooses which check to call and with what DC, then narrates the result.
 """
 
 import json
+import re
 from dataclasses import asdict
 
 from sqlalchemy import select
@@ -222,6 +223,11 @@ def cards_summary(cards: list[dict]) -> str:
         elif kind == "fact":
             parts.append(f"журнал: {card['key']}")
     return "; ".join(parts)
+
+
+def strip_mechanics(text: str) -> str:
+    """Remove the internal [механика: …] recap marker that the model copies from history."""
+    return re.sub(r"\n*\[механика:[^\]]*\]", "", text).strip()
 
 
 def tool_call_message(calls: list[dict], text: str) -> dict:

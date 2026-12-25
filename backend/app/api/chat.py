@@ -14,6 +14,7 @@ from app.api.deps import SessionDep, UserDep
 from app.db.models import Campaign, Character, Message, User
 from app.llm.narrator import run_turn
 from app.llm.prompts import INTRO_TEXT
+from app.llm.tools import strip_mechanics
 
 router = APIRouter(prefix="/api/game", tags=["chat"])
 
@@ -109,7 +110,13 @@ async def history(user: UserDep, session: SessionDep) -> dict:
     )
     return {
         "messages": [
-            {"id": m.id, "role": m.role, "content": m.content, "cards": m.cards, "created_at": m.created_at.isoformat()}
+            {
+                "id": m.id,
+                "role": m.role,
+                "content": strip_mechanics(m.content),
+                "cards": m.cards,
+                "created_at": m.created_at.isoformat(),
+            }
             for m in rows
         ],
         "model_mode": campaign.model_mode,

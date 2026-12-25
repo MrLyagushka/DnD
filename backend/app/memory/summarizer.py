@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import Message, SceneSummary
 from app.llm.prompts import ARC_SUMMARY_SYSTEM, SUMMARY_SYSTEM
-from app.llm.tools import cards_summary
+from app.llm.tools import cards_summary, strip_mechanics
 
 logger = logging.getLogger(__name__)
 
@@ -25,7 +25,7 @@ PROMPT_CHAR_BUDGET = 24_000
 def _transcript(rows: list[Message]) -> str:
     lines = []
     for row in rows:
-        content = row.content
+        content = strip_mechanics(row.content)
         if row.role == "assistant" and row.cards:
             content += f"\n[механика: {cards_summary(row.cards)}]"
         lines.append(f"{row.role}: {content}")

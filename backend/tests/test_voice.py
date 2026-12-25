@@ -7,6 +7,7 @@ from sqlalchemy import select
 
 import app.api.voice as voice_api
 from app.db.models import AudioCache
+from app.voice import tts
 from app.voice.tts import audio_hash, cache_path
 from tests.test_chat import AUTH, FakeLLM, chat_client
 
@@ -37,6 +38,8 @@ async def test_stt_returns_text(tmp_path: Path) -> None:
         call = llm.calls[-1]
         assert call["model"] == "openai/gpt-4o-mini-transcribe"
         assert call["language"] == "ru"
+        assert call["temperature"] == 0
+        assert "DnD" in call["prompt"]
 
 
 async def test_stt_503_without_llm(tmp_path: Path) -> None:
@@ -95,3 +98,40 @@ async def test_voice_status_defaults(tmp_path: Path) -> None:
             "voice": "ru-RU-DmitryNeural",
             "stt_configured": True,
         }
+
+
+async def test_synthesize_retries_interrupted_stream(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    attempts: list[str] = []
+
+    class FlakyCommunicate:
+        def __init__(self, text: str, voice: str) -> None:
+            pass
+
+        async def save(self, path: str) -> None:
+            attempts.append(path)
+            if len(attempts) == 1:
+                Path(path).write_bytes(b"partial")
+                raise RuntimeError("connection closed mid-audio")
+            Path(path).write_bytes(b"full-mp3")
+
+    monkeypatch.setattr(tts.edge_tts, "Communicate", FlakyCommunicate)
+    result = await tts.synthesize("текст", "ru-RU-DmitryNeural", str(tmp_path))
+    assert result.read_bytes() == b"full-mp3"
+    assert len(attempts) == 2
+    assert list((tmp_path / "audio").glob("*.tmp")) == []
+
+
+async def test_synthesize_failure_leaves_no_cache(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    class BrokenCommunicate:
+        def __init__(self, text: str, voice: str) -> None:
+            pass
+
+        async def save(self, path: str) -> None:
+            Path(path).write_bytes(b"partial")
+            raise RuntimeError("connection closed mid-audio")
+
+    monkeypatch.setattr(tts.edge_tts, "Communicate", BrokenCommunicate)
+    with pytest.raises(RuntimeError):
+        await tts.synthesize("текст", "ru-RU-DmitryNeural", str(tmp_path))
+    assert not cache_path(str(tmp_path), audio_hash("текст", "ru-RU-DmitryNeural")).exists()
+    assert list((tmp_path / "audio").glob("*.tmp")) == []

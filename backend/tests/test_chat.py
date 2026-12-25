@@ -201,3 +201,14 @@ def test_system_prompt_language_and_fairness() -> None:
     assert "этого нет" in prompt
     assert "ЗАПРЕЩЕНЫ числа бросков" in prompt
     assert "ОБЯЗАТЕЛЬНО вызови roll_check" in prompt
+    assert "НЕ предлагай варианты действий" in prompt
+    assert "НИКОГДА не выводи её" in prompt
+
+
+async def test_mechanics_annotation_stripped_from_reply(tmp_path: Path) -> None:
+    llm = FakeLLM([[text_chunk("Дверь скрипит.\n[механика: проверка внимательности: d20=12+1=13 vs DC 10 — успех]")]])
+    async with chat_client(tmp_path, llm) as (client, _app):
+        await create_character(client)
+        await client.post("/api/game/turn", json={"text": "Осматриваюсь"}, headers=AUTH)
+        history = (await client.get("/api/game/history", headers=AUTH)).json()
+        assert history["messages"][-1]["content"] == "Дверь скрипит."
