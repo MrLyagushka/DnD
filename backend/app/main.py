@@ -69,7 +69,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def health() -> dict:
         return {
             "status": "ok",
-            "stage": 2,
+            "stage": 3,
             "bot_configured": bool(settings.bot_token),
             "llm_configured": bool(settings.llm_api_key),
         }

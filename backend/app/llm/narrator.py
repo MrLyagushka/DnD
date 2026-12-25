@@ -1,6 +1,7 @@
 """One game turn: prompt assembly, streaming LLM call, tool loop, persistence."""
 
 import json
+import logging
 from collections.abc import AsyncIterator
 
 from sqlalchemy import select
@@ -10,10 +11,11 @@ from app.api.game import character_sheet
 from app.db.models import Campaign, Character, Message, WorldFact
 from app.llm.prompts import INTRO_INSTRUCTION, INTRO_TEXT, build_system_prompt
 from app.llm.tools import TOOLS, cards_summary, execute_tool, tool_call_message, tool_result_message
+from app.memory.summarizer import RAW_WINDOW, fit_prompt_budget, maintain_memory, memory_block
+
+logger = logging.getLogger(__name__)
 
 MAX_TOOL_ROUNDS = 6
-HISTORY_WINDOW = 20
-HISTORY_CHAR_BUDGET = 24_000
 
 
 async def _history_messages(session: AsyncSession, campaign_id: int) -> list[dict]:
@@ -21,10 +23,7 @@ async def _history_messages(session: AsyncSession, campaign_id: int) -> list[dic
     rows = (
         (
             await session.execute(
-                select(Message)
-                .where(Message.campaign_id == campaign_id)
-                .order_by(Message.id.desc())
-                .limit(HISTORY_WINDOW)
+                select(Message).where(Message.campaign_id == campaign_id).order_by(Message.id.desc()).limit(RAW_WINDOW)
             )
         )
         .scalars()
@@ -36,8 +35,6 @@ async def _history_messages(session: AsyncSession, campaign_id: int) -> list[dic
         if row.role == "assistant" and row.cards:
             content += f"\n[механика: {cards_summary(row.cards)}]"
         messages.append({"role": row.role, "content": content})
-    while len(messages) > 2 and sum(len(m["content"]) for m in messages) > HISTORY_CHAR_BUDGET:
-        messages.pop(0)
     return messages
 
 
@@ -53,12 +50,19 @@ def _accumulate_tool_call(acc: dict, delta) -> None:
 
 
 async def run_turn(
-    session: AsyncSession, campaign: Campaign, character: Character, user_text: str, llm, model: str
+    session: AsyncSession,
+    campaign: Campaign,
+    character: Character,
+    user_text: str,
+    llm,
+    model: str,
+    summary_model: str,
 ) -> AsyncIterator[dict]:
     """Run one turn, yielding SSE events: card / delta / done.
 
     The user message is persisted before the LLM call so it survives errors;
     the assistant message (text + cards) is saved after the stream completes.
+    Memory maintenance (scene summaries) runs after the done event.
     """
     facts = [
         {"key": f.key, "fact": f.fact}
@@ -66,9 +70,11 @@ async def run_turn(
     ]
     history = await _history_messages(session, campaign.id)
     is_intro = not history and user_text == INTRO_TEXT
-    system = build_system_prompt(character_sheet(character), facts)
+    system = build_system_prompt(character_sheet(character), facts, await memory_block(session, campaign.id))
     user_content = INTRO_INSTRUCTION if is_intro else user_text
-    messages = [{"role": "system", "content": system}, *history, {"role": "user", "content": user_content}]
+    messages = fit_prompt_budget(
+        [{"role": "system", "content": system}, *history, {"role": "user", "content": user_content}]
+    )
 
     session.add(Message(campaign_id=campaign.id, role="user", content=user_text))
     await session.commit()
@@ -115,3 +121,9 @@ async def run_turn(
     session.add(assistant)
     await session.commit()
     yield {"type": "done", "message_id": assistant.id, "character": character_sheet(character)}
+
+    try:
+        await maintain_memory(session, campaign.id, llm, summary_model)
+    except Exception:
+        logger.exception("memory maintenance failed")
+        await session.rollback()

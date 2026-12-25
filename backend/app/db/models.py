@@ -64,6 +64,20 @@ class Message(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
 
 
+class SceneSummary(Base):
+    """Compressed memory: level 0 = scene chunk, level 1 = arc (summary of scenes)."""
+
+    __tablename__ = "scene_summaries"
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    campaign_id: Mapped[int] = mapped_column(ForeignKey("campaigns.id"), index=True)
+    level: Mapped[int] = mapped_column(Integer, default=0)
+    from_message_id: Mapped[int] = mapped_column(Integer)
+    to_message_id: Mapped[int] = mapped_column(Integer)
+    summary: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+
+
 class WorldFact(Base):
     """A structured world-journal entry maintained by the narrator via tools."""
 

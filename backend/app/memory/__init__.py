@@ -1,1 +1,1 @@
-"""Long-term adventure memory and summarization (later stages)."""
+"""Long-term adventure memory: history window, scene summaries, world journal."""

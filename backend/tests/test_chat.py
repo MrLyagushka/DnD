@@ -7,6 +7,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import httpx
+from fastapi import FastAPI
 
 from app.config import Settings
 from app.main import create_app
@@ -25,15 +26,24 @@ def tool_chunk(index: int, call_id: str, name: str, arguments: str) -> SimpleNam
 
 
 class FakeLLM:
-    """Scripted stand-in for AsyncOpenAI: each create() pops one round of chunks."""
+    """Scripted stand-in for AsyncOpenAI.
 
-    def __init__(self, rounds: list[list[SimpleNamespace]]) -> None:
+    Streaming create() pops one round of chunks; non-streaming create()
+    (memory summaries) pops one scripted summary text.
+    """
+
+    def __init__(self, rounds: list[list[SimpleNamespace]], summaries: list[str] | None = None) -> None:
         self.rounds = list(rounds)
+        self.summaries = list(summaries or [])
         self.calls: list[dict] = []
         self.chat = SimpleNamespace(completions=SimpleNamespace(create=self._create))
 
     async def _create(self, **kwargs):
         self.calls.append(kwargs)
+        if not kwargs.get("stream"):
+            if not self.summaries:
+                raise RuntimeError("FakeLLM: summary not scripted")
+            return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=self.summaries.pop(0)))])
         if not self.rounds:
             raise RuntimeError("FakeLLM: rounds exhausted")
         chunks = self.rounds.pop(0)
@@ -49,22 +59,22 @@ class FakeLLM:
 
 
 @asynccontextmanager
-async def chat_client(tmp_path: Path, llm: FakeLLM | None = None) -> AsyncIterator[httpx.AsyncClient]:
+async def chat_client(tmp_path: Path, llm: FakeLLM | None = None) -> AsyncIterator[tuple[httpx.AsyncClient, FastAPI]]:
     application = create_app(
         Settings(_env_file=None, bot_token=BOT_TOKEN, data_dir=str(tmp_path), static_dir=str(tmp_path / "no-static"))
     )
     async with application.router.lifespan_context(application):
         application.state.llm = llm
         transport = httpx.ASGITransport(app=application)
-        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
-            yield client
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as transport_client:
+            yield transport_client, application
 
 
 def sse_events(body: str) -> list[dict]:
     return [json.loads(line[len("data: ") :]) for line in body.splitlines() if line.startswith("data: ")]
 
 
-async def _create_character(client: httpx.AsyncClient) -> None:
+async def create_character(client: httpx.AsyncClient) -> None:
     response = await client.post(
         "/api/character", json={"name": "Лягуш", "archetype": "warrior", "backstory": "Из болота."}, headers=AUTH
     )
@@ -72,12 +82,12 @@ async def _create_character(client: httpx.AsyncClient) -> None:
 
 
 async def test_turn_503_without_llm(tmp_path: Path) -> None:
-    async with chat_client(tmp_path) as client:
+    async with chat_client(tmp_path) as (client, _app):
         assert (await client.post("/api/game/turn", json={"text": "привет"}, headers=AUTH)).status_code == 503
 
 
 async def test_turn_404_without_character(tmp_path: Path) -> None:
-    async with chat_client(tmp_path, FakeLLM([])) as client:
+    async with chat_client(tmp_path, FakeLLM([])) as (client, _app):
         assert (await client.post("/api/game/turn", json={"text": "привет"}, headers=AUTH)).status_code == 404
 
 
@@ -95,8 +105,8 @@ async def test_intro_turn_with_tools(tmp_path: Path) -> None:
             [text_chunk("Ворота скрипят.")],
         ]
     )
-    async with chat_client(tmp_path, llm) as client:
-        await _create_character(client)
+    async with chat_client(tmp_path, llm) as (client, _app):
+        await create_character(client)
         response = await client.post("/api/game/turn", json={"text": ""}, headers=AUTH)
         assert response.status_code == 200
         assert response.headers["content-type"].startswith("text/event-stream")
@@ -129,8 +139,8 @@ async def test_intro_turn_with_tools(tmp_path: Path) -> None:
 
 async def test_second_turn_uses_history_and_model_mode(tmp_path: Path) -> None:
     llm = FakeLLM([[text_chunk("Пролог.")], [text_chunk("Продолжение.")]])
-    async with chat_client(tmp_path, llm) as client:
-        await _create_character(client)
+    async with chat_client(tmp_path, llm) as (client, _app):
+        await create_character(client)
         await client.post("/api/game/turn", json={"text": ""}, headers=AUTH)
 
         settings = await client.put("/api/game/settings", json={"model_mode": "economy"}, headers=AUTH)
@@ -147,8 +157,8 @@ async def test_second_turn_uses_history_and_model_mode(tmp_path: Path) -> None:
 
 async def test_llm_error_keeps_user_message(tmp_path: Path) -> None:
     llm = FakeLLM([])
-    async with chat_client(tmp_path, llm) as client:
-        await _create_character(client)
+    async with chat_client(tmp_path, llm) as (client, _app):
+        await create_character(client)
         response = await client.post("/api/game/turn", json={"text": "привет"}, headers=AUTH)
         events = sse_events(response.text)
         assert events[-1]["type"] == "error"
@@ -157,6 +167,6 @@ async def test_llm_error_keeps_user_message(tmp_path: Path) -> None:
 
 
 async def test_history_empty_without_campaign(tmp_path: Path) -> None:
-    async with chat_client(tmp_path, FakeLLM([])) as client:
+    async with chat_client(tmp_path, FakeLLM([])) as (client, _app):
         history = (await client.get("/api/game/history", headers=AUTH)).json()
         assert history == {"messages": [], "model_mode": "standard"}

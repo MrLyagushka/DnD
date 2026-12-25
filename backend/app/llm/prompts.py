@@ -23,8 +23,8 @@ RULES_PREFIX = """Ты — рассказчик (Dungeon Master) текстов�
 Правила мира: фэнтези по умолчанию; предысторию игрока вплетай в мир. Насилие в рамках приключения, без жестокости и эротики."""
 
 
-def build_system_prompt(sheet: dict, facts: list[dict]) -> str:
-    """Rules prefix + character sheet + world journal (rarely-changing parts)."""
+def build_system_prompt(sheet: dict, facts: list[dict], memory: str = "") -> str:
+    """Rules prefix + character sheet + world journal + scene summaries (stable parts first)."""
     parts = [
         RULES_PREFIX,
         "Лист персонажа (JSON):\n" + json.dumps(sheet, ensure_ascii=False),
@@ -38,7 +38,22 @@ def build_system_prompt(sheet: dict, facts: list[dict]) -> str:
         parts.append("Журнал мира (помни и соблюдай):\n" + journal)
     else:
         parts.append("Журнал мира пока пуст — это начало приключения.")
+    if memory:
+        parts.append(memory)
     return "\n\n".join(parts)
+
+
+SUMMARY_SYSTEM = (
+    "Ты — архивист DnD-кампании. Сожми фрагмент истории в 5–8 предложений для памяти рассказчика. "
+    "Сохрани имена NPC и мест, обещания, квесты, исходы проверок и боёв, важные предметы и числа. "
+    "Без воды и оценок, только события и факты. Отвечай ТОЛЬКО на русском, одним абзацем."
+)
+
+ARC_SUMMARY_SYSTEM = (
+    "Ты — архивист DnD-кампании. Ниже саммари прошлых сцен. Сожми их в 6–10 предложений — сводку арки. "
+    "Сохрани главные события, имена, обещания, незакрытые квесты и последствия. "
+    "Отвечай ТОЛЬКО на русском, одним абзацем."
+)
 
 
 INTRO_TEXT = "(начало приключения)"

@@ -81,7 +81,9 @@ async def turn(body: TurnRequest, request: Request, user: UserDep, session: Sess
             stream_character = await stream_session.get(Character, character_id)
             stream_campaign = await stream_session.get(Campaign, campaign_id)
             try:
-                async for event in run_turn(stream_session, stream_campaign, stream_character, text, llm, model):
+                async for event in run_turn(
+                    stream_session, stream_campaign, stream_character, text, llm, model, settings.economy_model
+                ):
                     yield f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
             except Exception as exc:
                 await stream_session.rollback()
