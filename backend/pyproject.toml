@@ -15,7 +15,9 @@ dependencies = [
     "sqlalchemy[asyncio]>=2",
     "aiosqlite",
     "openai>=1.50",
-    "edge-tts>=6.1",
+    # 2.x не создаёт espeak-фронтенд для Piper-моделей (пустой синтез), остаёмся на 1.x
+    "sherpa-onnx>=1.10,<2",
+    "numpy",
     "python-multipart",
 ]
 

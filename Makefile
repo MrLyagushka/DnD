@@ -11,7 +11,7 @@ NODE_SHELL = nix-shell -p nodejs_22 --run
 RUFF_SHELL = nix-shell -p ruff --run
 LIBSTD = export LD_LIBRARY_PATH="$$(dirname "$$(gcc -print-file-name=libstdc++.so.6)")$${LD_LIBRARY_PATH:+:$$LD_LIBRARY_PATH}"
 
-.PHONY: env venv test lint format build dev-backend dev-frontend up down logs deploy
+.PHONY: env venv tts-model test lint format build dev-backend dev-frontend up down logs deploy
 
 env: ## создать .env из .env.example (существующий не трогает)
 	@cp -n .env.example .env
@@ -34,7 +34,13 @@ build: ## сборка фронтенда -> deploy/web (для VPS; серве�
 	rm -rf deploy/web
 	cp -r frontend/dist deploy/web
 
-dev-backend: ## uvicorn с reload на :8000
+tts-model: ## Piper-модель для локальной озвучки (скачивается один раз, ~21 МБ)
+	if [[ ! -d models/vits-piper-ru_RU-dmitri-medium-int8 ]]; then
+	  mkdir -p models
+	  $(PY_SHELL) "python -c 'import os, urllib.request, tarfile; urllib.request.urlretrieve(\"https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-ru_RU-dmitri-medium-int8.tar.bz2\", \"models/piper.tar.bz2\"); tarfile.open(\"models/piper.tar.bz2\").extractall(\"models\"); os.remove(\"models/piper.tar.bz2\")'"
+	fi
+
+dev-backend: tts-model ## uvicorn с reload на :8000
 	$(PY_SHELL) '$(LIBSTD); .venv/bin/uvicorn app.main:app --reload --app-dir backend'
 
 dev-frontend: ## vite dev на :5173 (прокси /api -> :8000)

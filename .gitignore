@@ -1,6 +1,7 @@
 # Secrets & local data
 .env
 data/
+models/
 
 # Python
 __pycache__/

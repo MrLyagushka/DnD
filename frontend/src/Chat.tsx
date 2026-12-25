@@ -78,6 +78,8 @@ function Chat({ sheet, onSheetUpdate }: ChatProps) {
   const playingRef = useRef<number | null>(null)
   const recorderRef = useRef<MediaRecorder | null>(null)
   const chunksRef = useRef<Blob[]>([])
+  const micStreamRef = useRef<MediaStream | null>(null)
+  const recTimerRef = useRef<number | null>(null)
 
   const stopAudio = useCallback(() => {
     audioRef.current?.pause()
@@ -124,9 +126,13 @@ function Chat({ sheet, onSheetUpdate }: ChatProps) {
   const startRecording = async () => {
     if (busy || recording || sttBusy) return
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-      })
+      // Поток живёт до конца сессии: разрешение на микрофон спрашивается один раз
+      if (!micStreamRef.current || micStreamRef.current.getTracks().every((t) => t.readyState === 'ended')) {
+        micStreamRef.current = await navigator.mediaDevices.getUserMedia({
+          audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+        })
+      }
+      const stream = micStreamRef.current
       const options: MediaRecorderOptions = { audioBitsPerSecond: 128_000 }
       if (MediaRecorder.isTypeSupported('audio/webm;codecs=opus')) options.mimeType = 'audio/webm;codecs=opus'
       const rec = new MediaRecorder(stream, options)
@@ -136,10 +142,13 @@ function Chat({ sheet, onSheetUpdate }: ChatProps) {
         if (e.data.size) chunksRef.current.push(e.data)
       }
       rec.onstop = async () => {
-        stream.getTracks().forEach((t) => t.stop())
+        if (recTimerRef.current !== null) {
+          clearTimeout(recTimerRef.current)
+          recTimerRef.current = null
+        }
         setRecording(false)
         if (Date.now() - startedAt < 700) {
-          setError('Слишком короткая запись — зажми 🎤 и говори, пока держишь')
+          setError('Слишком короткая запись — тапни 🎤, говори, потом тапни ещё раз')
           return
         }
         const blob = new Blob(chunksRef.current, { type: rec.mimeType || 'audio/webm' })
@@ -147,7 +156,7 @@ function Chat({ sheet, onSheetUpdate }: ChatProps) {
         setSttBusy(true)
         try {
           const form = new FormData()
-          form.append('file', blob, 'voice.webm')
+          form.append('file', blob, rec.mimeType.includes('mp4') ? 'voice.mp4' : 'voice.webm')
           const { text } = await apiForm<{ text: string }>('/api/voice/stt', form)
           if (text) setInput((v) => (v ? `${v} ${text}` : text))
         } catch (err) {
@@ -159,6 +168,7 @@ function Chat({ sheet, onSheetUpdate }: ChatProps) {
       recorderRef.current = rec
       rec.start(250)
       setRecording(true)
+      recTimerRef.current = window.setTimeout(() => stopRecording(), 60_000)
     } catch {
       setError('Микрофон недоступен — разреши доступ к микрофону')
     }
@@ -168,11 +178,19 @@ function Chat({ sheet, onSheetUpdate }: ChatProps) {
     if (recorderRef.current?.state === 'recording') recorderRef.current.stop()
   }
 
+  const toggleRecording = () => {
+    if (recording) stopRecording()
+    else void startRecording()
+  }
+
   useEffect(() => {
     api<VoiceStatus>('/api/voice/status')
       .then(setVoiceStatus)
       .catch(() => {})
-    return stopAudio
+    return () => {
+      stopAudio()
+      micStreamRef.current?.getTracks().forEach((t) => t.stop())
+    }
   }, [stopAudio])
 
   const scrollToEnd = useCallback((smooth = false) => {
@@ -353,12 +371,9 @@ function Chat({ sheet, onSheetUpdate }: ChatProps) {
           type="button"
           className={`btn mic-btn${recording ? ' mic-recording' : ''}`}
           disabled={busy || sttBusy || !voiceStatus?.stt_configured}
-          onPointerDown={() => void startRecording()}
-          onPointerUp={stopRecording}
-          onPointerLeave={stopRecording}
-          onPointerCancel={stopRecording}
+          onClick={toggleRecording}
           onContextMenu={(e) => e.preventDefault()}
-          title="Зажми и говори"
+          title="Тап — запись, тап — стоп"
         >
           {sttBusy ? '…' : recording ? '🔴' : '🎤'}
         </button>

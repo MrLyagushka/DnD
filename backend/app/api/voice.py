@@ -1,6 +1,7 @@
-"""Voice API: push-to-talk STT and cached Edge TTS with a monthly character cap."""
+"""Voice API: tap-to-talk STT and cached local Piper TTS with a monthly character cap."""
 
 from datetime import UTC, datetime
+from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse
@@ -62,6 +63,12 @@ async def stt(request: Request, file: UploadFile, user: UserDep) -> dict:
     if len(audio) > MAX_AUDIO_BYTES:
         raise HTTPException(status_code=413, detail="аудио больше 10 МБ")
     try:
+        # Последняя запись сохраняется для диагностики качества распознавания
+        suffix = ".mp4" if "mp4" in (file.content_type or "") else ".webm"
+        (Path(settings.data_dir) / f"last-stt{suffix}").write_bytes(audio)
+    except OSError:
+        pass
+    try:
         text = await transcribe(
             llm, settings.asr_model, audio, file.filename or "voice.webm", file.content_type or "audio/webm"
         )
@@ -86,9 +93,9 @@ async def tts(body: TtsRequest, request: Request, user: UserDep, session: Sessio
         if used + len(text) > settings.tts_monthly_char_cap:
             raise HTTPException(status_code=429, detail="месячный лимит озвучки исчерпан — текст без звука")
         try:
-            await synthesize(text, voice, settings.data_dir)
+            await synthesize(text, voice, settings.data_dir, settings.tts_model_dir)
         except Exception as exc:
             raise HTTPException(status_code=502, detail=f"озвучка не удалась (голос {voice}): {exc}") from exc
         session.add(AudioCache(hash=digest, voice=voice, chars=len(text)))
         await session.commit()
-    return FileResponse(path, media_type="audio/mpeg", filename=f"{digest[:12]}.mp3")
+    return FileResponse(path, media_type="audio/wav", filename=f"{digest[:12]}.wav")
