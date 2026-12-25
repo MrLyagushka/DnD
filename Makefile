@@ -11,7 +11,7 @@ NODE_SHELL = nix-shell -p nodejs_22 --run
 RUFF_SHELL = nix-shell -p ruff --run
 LIBSTD = export LD_LIBRARY_PATH="$$(dirname "$$(gcc -print-file-name=libstdc++.so.6)")$${LD_LIBRARY_PATH:+:$$LD_LIBRARY_PATH}"
 
-.PHONY: env venv test lint format build dev-backend dev-frontend up down logs deploy
+.PHONY: env venv test lint format build dev-backend dev-frontend up down logs deploy backup smoke
 
 env: ## создать .env из .env.example (существующий не трогает)
 	@cp -n .env.example .env
@@ -73,8 +73,19 @@ deploy: ## полный деплой на VPS: compose + health + webhook (ст�
 	fi
 	curl -fsS "https://api.telegram.org/bot$${BOT_TOKEN}/setWebhook" \
 	  --data-urlencode "url=https://$${DOMAIN}/bot" \
-	  --data-urlencode "allowed_updates=[\"message\"]" \
+	  --data-urlencode "allowed_updates=[\"message\",\"callback_query\",\"pre_checkout_query\"]" \
 	  "$${secret_args[@]}"
 	echo
 	echo "Готово: app на 127.0.0.1:$${app_port}, webhook https://$${DOMAIN}/bot"
 	echo "Если ещё не сделано: добавь блок из deploy/Caddyfile в /etc/caddy/Caddyfile (домен $${DOMAIN}, порт $${app_port}) и выполни: systemctl reload caddy"
+
+backup: ## бэкап SQLite (на VPS): data/backups/app-ДАТА.db, ротация — последние 14
+	cd deploy && docker compose exec -T app python -c 'import sqlite3, datetime, pathlib; d = pathlib.Path("/app/data/backups"); d.mkdir(exist_ok=True); name = "app-" + datetime.date.today().isoformat() + ".db"; src = sqlite3.connect("/app/data/app.db"); dst = sqlite3.connect(str(d / name)); src.backup(dst); dst.close(); src.close(); [p.unlink() for p in sorted(d.glob("app-*.db"))[:-14]]; print("backup ok:", name)'
+
+smoke: ## smoke-тест продакшена: health + статика + webhook (после deploy)
+	set -a; source .env; set +a
+	echo "== health =="
+	curl -fsS "https://$${DOMAIN}/api/health"; echo
+	curl -fsS "https://$${DOMAIN}/" | grep -q '<div id="root">' && echo "static ok"
+	echo "== webhook =="
+	curl -fsS "https://api.telegram.org/bot$${BOT_TOKEN}/getWebhookInfo" | grep -q "\"url\":\"https://$${DOMAIN}/bot\"" && echo "webhook ok"
