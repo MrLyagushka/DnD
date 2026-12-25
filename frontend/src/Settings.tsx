@@ -24,7 +24,10 @@ function Settings() {
 
   useEffect(() => {
     api<UserSettings>('/api/settings')
-      .then(setSettings)
+      .then((data) => {
+        localStorage.setItem('dnd-tts-speed', String(data.tts_speed))
+        setSettings(data)
+      })
       .catch((err: Error) => setError(err.message))
     return () => {
       audioRef.current?.pause()
@@ -34,6 +37,7 @@ function Settings() {
 
   const save = async (next: UserSettings) => {
     setSettings(next)
+    localStorage.setItem('dnd-tts-speed', String(next.tts_speed))
     setError('')
     try {
       await api('/api/settings', {
@@ -53,6 +57,7 @@ function Settings() {
       const blob = await apiBlob('/api/voice/tts', { text: PREVIEW_TEXT })
       const url = URL.createObjectURL(blob)
       const audio = new Audio(url)
+      audio.playbackRate = settings.tts_speed
       audioRef.current = audio
       audio.onended = () => {
         URL.revokeObjectURL(url)
@@ -110,7 +115,7 @@ function Settings() {
       </button>
 
       {error && <p className="status status-error">{error}</p>}
-      <p className="sheet-hint">Озвучка платная (Yandex SpeechKit), месячный лимит символов общий. Голос и скорость применяются к новым озвучкам.</p>
+      <p className="sheet-hint">Озвучка платная (Yandex SpeechKit), месячный лимит символов общий. Голос применяется к новым озвучкам, скорость — сразу при воспроизведении.</p>
       <button type="button" className="btn" onClick={() => setShowDonate(true)}>
         💝 Поддержать проект
       </button>

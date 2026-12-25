@@ -203,6 +203,8 @@ def test_system_prompt_language_and_fairness() -> None:
     assert "НИКОГДА не выводи её" in prompt
     assert "Что ты будешь делать?" in prompt
     assert "не создаёт меч" in prompt
+    assert "Непрерывность — не путай факты" in prompt
+    assert "не приписывай предмету чужие свойства" in prompt
     assert "*call_tool*" in prompt
     assert prompt.rstrip().endswith("без *call_tool* и имён инструментов.")
 

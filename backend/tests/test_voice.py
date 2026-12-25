@@ -113,12 +113,15 @@ async def test_voice_status_defaults(tmp_path: Path) -> None:
         assert status["tts_enabled"] is False
 
 
-async def test_tts_uses_user_voice_and_speed(tmp_path: Path, fake_synthesis: list[tuple[str, str, float]]) -> None:
+async def test_tts_uses_user_voice_speed_is_client_side(
+    tmp_path: Path, fake_synthesis: list[tuple[str, str, float]]
+) -> None:
     async with chat_client(tmp_path, FakeLLM([]), yandex_tts_api_key=KEY) as (client, _app):
         await client.put("/api/settings", json={"tts_voice": "filipp", "tts_speed": 1.5}, headers=AUTH)
         response = await client.post("/api/voice/tts", json={"text": "Привет"}, headers=AUTH)
         assert response.status_code == 200
-        assert fake_synthesis == [("Привет", "filipp", 1.5)]
+        # синтез всегда на 1.0 (Yandex ломает речь при ускорении); темп задаёт плеер через playbackRate
+        assert fake_synthesis == [("Привет", "filipp", 1.0)]
         status = (await client.get("/api/voice/status", headers=AUTH)).json()
         assert status["voice"] == "filipp" and status["speed"] == 1.5
 

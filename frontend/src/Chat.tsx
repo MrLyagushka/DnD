@@ -146,6 +146,9 @@ function Chat({ sheet, onSheetUpdate }: ChatProps) {
         const blob = await apiBlob('/api/voice/tts', { text })
         const url = URL.createObjectURL(blob)
         const audio = new Audio(url)
+        // Темп — на плеере: синтез всегда на 1.0 (Yandex ломает речь при ускорении)
+        const speed = Number(localStorage.getItem('dnd-tts-speed'))
+        if (speed >= 0.5 && speed <= 2) audio.playbackRate = speed
         audioRef.current = audio
         playingRef.current = id
         setPlayingId(id)
@@ -232,7 +235,10 @@ function Chat({ sheet, onSheetUpdate }: ChatProps) {
 
   useEffect(() => {
     api<VoiceStatus>('/api/voice/status')
-      .then(setVoiceStatus)
+      .then((status) => {
+        localStorage.setItem('dnd-tts-speed', String(status.speed))
+        setVoiceStatus(status)
+      })
       .catch(() => {})
     return () => {
       stopAudio()

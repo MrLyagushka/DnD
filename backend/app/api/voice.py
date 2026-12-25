@@ -97,15 +97,17 @@ async def tts(body: TtsRequest, request: Request, user: UserDep, session: Sessio
         raise HTTPException(status_code=422, detail="пустой текст")
     if not settings.yandex_tts_api_key:
         raise HTTPException(status_code=503, detail="озвучка не настроена: заполни YANDEX_TTS_API_KEY")
-    voice, speed = await _voice_prefs(request, user, session)
-    digest = audio_hash(text, voice, speed)
+    voice, _speed = await _voice_prefs(request, user, session)
+    # Yandex v1 ломает речь при speed > 1: синтезируем на 1.0, темп задаёт плеер (playbackRate).
+    # Кэш общий для всех скоростей — повторные прослушивания дешевле.
+    digest = audio_hash(text, voice, 1.0)
     path = cache_path(settings.data_dir, digest)
     if not path.exists():
         used = await _chars_used(session)
         if used + len(text) > settings.tts_monthly_char_cap:
             raise HTTPException(status_code=429, detail="месячный лимит озвучки исчерпан — текст без звука")
         try:
-            await synthesize(text, voice, speed, settings.yandex_tts_api_key, settings.data_dir)
+            await synthesize(text, voice, 1.0, settings.yandex_tts_api_key, settings.data_dir)
         except Exception as exc:
             raise HTTPException(status_code=502, detail=f"озвучка не удалась (голос {voice}): {exc}") from exc
         session.add(AudioCache(hash=digest, voice=voice, chars=len(text)))
