@@ -1,0 +1,58 @@
+# Simple-DnD
+
+Telegram-бот + Web App для игры в DnD: рассказчик и все NPC — ИИ (Qwen через OpenAI-совместимый API), игрок — человек. Русский язык, долгие кампании, озвучка и ввод голосом.
+
+Полный план: [PLAN.md](PLAN.md). Сейчас реализован **этап 0 — каркас** (бот `/start` + Web App-заглушка + auth initData + деплой).
+
+## Стек
+
+- Backend: Python 3.12, FastAPI + aiogram 3 (webhook в одном процессе), SQLAlchemy 2 async + SQLite
+- Frontend: Vite + React 18 + TypeScript, Telegram Web App SDK
+- Деплой: Docker Compose + Caddy (авто-HTTPS) на VPS
+
+## Локальная разработка (NixOS)
+
+ПО не ставится глобально — всё через `nix-shell -p`:
+
+```bash
+nix-shell -p python312 nodejs_22 gcc ruff --run 'bash'
+# greenlet (зависимость SQLAlchemy asyncio) — pip-колесо с C-расширением, нужна libstdc++:
+export LD_LIBRARY_PATH="$(dirname "$(gcc -print-file-name=libstdc++.so.6)")${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+
+# backend
+python -m venv .venv && source .venv/bin/activate
+pip install -e "backend[dev]"
+uvicorn app.main:app --reload --app-dir backend   # http://localhost:8000
+
+# frontend (в другом терминале, внутри того же nix-shell)
+cd frontend && npm install && npm run dev          # http://localhost:5173, /api проксируется на :8000
+
+# тесты и линт (ruff на NixOS — из nixpkgs: pip-колесо ruff не запускается, stub-ld)
+pytest backend/tests
+nix-shell -p ruff --run 'ruff check backend && ruff format --check backend'
+```
+
+Без `BOT_TOKEN` приложение работает в API-only режиме (бот отключён, `/bot` → 503) — удобно для локальной разработки.
+
+## Конфигурация
+
+Скопируй `.env.example` → `.env` и заполни: `BOT_TOKEN`, `DASHSCOPE_API_KEY`, `DOMAIN`, реквизиты донатов (этап 6). Никогда не коммить `.env`.
+
+## Деплой на VPS
+
+1. Домен: A-запись на IP сервера; порты 80/443 открыты.
+2. На сервере: docker + compose plugin, склонировать репозиторий, заполнить `.env`.
+3. `bash deploy/deploy.sh` — соберёт образы, поднимет app + Caddy (HTTPS автоматически) и зарегистрирует webhook бота.
+
+Бэкап: всё состояние в `data/app.db` (SQLite) — достаточно копировать этот файл.
+
+## Этапы
+
+0. Каркас ← **сейчас**
+1. Игровое ядро (персонаж, кубики, проверки)
+2. ИИ-рассказчик (LLM, SSE-чат)
+3. Память долгих кампаний
+4. Голос (STT/TTS)
+5. Бой и уровни
+6. Донаты (Stars + реквизиты)
+7. Продакшен-деплой

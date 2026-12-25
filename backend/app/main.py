@@ -1,0 +1,87 @@
+"""FastAPI application: bot webhook, auth API and static Web App hosting."""
+
+import hmac
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+from aiogram import Bot, Dispatcher
+from aiogram.client.default import DefaultBotProperties
+from aiogram.enums import ParseMode
+from aiogram.types import Update
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+
+import app.db.models  # noqa: F401  — регистрирует таблицы в Base.metadata
+from app.api.auth import AuthError, validate_init_data
+from app.bot.handlers import build_router
+from app.config import Settings, get_settings
+from app.db.database import init_db, make_engine
+
+
+class AuthRequest(BaseModel):
+    """Body of POST /api/auth."""
+
+    init_data: str
+
+
+def create_app(settings: Settings | None = None) -> FastAPI:
+    """Build the FastAPI app; the bot is enabled only when a token is set."""
+    settings = settings or get_settings()
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        engine = make_engine(settings.data_dir)
+        await init_db(engine)
+        app.state.engine = engine
+        if settings.bot_token:
+            bot = Bot(token=settings.bot_token, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
+            dispatcher = Dispatcher()
+            dispatcher.include_router(build_router(settings))
+            app.state.bot = bot
+            app.state.dispatcher = dispatcher
+        yield
+        if app.state.bot is not None:
+            await app.state.bot.session.close()
+        await engine.dispose()
+
+    app = FastAPI(title="Simple-DnD", lifespan=lifespan)
+    app.state.bot = None
+    app.state.dispatcher = None
+
+    @app.get("/api/health")
+    async def health() -> dict:
+        return {"status": "ok", "stage": 0, "bot_configured": bool(settings.bot_token)}
+
+    @app.post("/api/auth")
+    async def auth(body: AuthRequest) -> dict:
+        try:
+            data = validate_init_data(body.init_data, settings.bot_token)
+        except AuthError as exc:
+            raise HTTPException(status_code=401, detail=str(exc)) from exc
+        return {"user": data.get("user"), "auth_date": int(data["auth_date"])}
+
+    @app.post("/bot")
+    async def bot_webhook(request: Request) -> JSONResponse:
+        bot = request.app.state.bot
+        dispatcher = request.app.state.dispatcher
+        if bot is None or dispatcher is None:
+            raise HTTPException(status_code=503, detail="bot is not configured")
+        if settings.webhook_secret:
+            header = request.headers.get("X-Telegram-Bot-Api-Secret-Token", "")
+            if not hmac.compare_digest(header, settings.webhook_secret):
+                raise HTTPException(status_code=403, detail="invalid secret token")
+        update = Update.model_validate(await request.json(), context={"bot": bot})
+        await dispatcher.feed_update(bot=bot, update=update)
+        return JSONResponse({"ok": True})
+
+    static_dir = Path(settings.static_dir)
+    if static_dir.is_dir():
+        app.mount("/", StaticFiles(directory=static_dir, html=True), name="static")
+
+    return app
+
+
+app = create_app()
