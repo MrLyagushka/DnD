@@ -12,7 +12,18 @@ Telegram-бот + Web App для игры в DnD: рассказчик и все
 
 ## Локальная разработка (NixOS)
 
-ПО не ставится глобально — всё через `nix-shell -p`:
+Быстрый путь — Makefile (каждая цель сама заворачивается в нужный `nix-shell`):
+
+```bash
+nix-shell -p gnumake --run 'make env'    # .env из .env.example (существующий не трогает)
+nix-shell -p gnumake --run 'make venv'   # .venv + backend[dev]
+nix-shell -p gnumake --run 'make test'   # pytest
+nix-shell -p gnumake --run 'make lint'   # ruff check + format --check
+nix-shell -p gnumake --run 'make build'  # сборка фронтенда
+# make dev-backend / make dev-frontend — дев-серверы; make up / down / logs / deploy — docker
+```
+
+Ручной путь — ПО не ставится глобально, всё через `nix-shell -p`:
 
 ```bash
 nix-shell -p python312 nodejs_22 gcc ruff --run 'bash'
