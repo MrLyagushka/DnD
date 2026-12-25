@@ -1,3 +1,5 @@
+# Только app: HTTPS терминирует системный Caddy VPS (не контейнер).
+# Сниппет для его конфига — в deploy/Caddyfile.
 services:
   app:
     build:
@@ -7,25 +9,8 @@ services:
     environment:
       STATIC_DIR: /app/static
       DATA_DIR: /app/data
+    ports:
+      - "127.0.0.1:8000:8000"
     volumes:
       - ../data:/app/data
     restart: unless-stopped
-
-  caddy:
-    image: caddy:2
-    ports:
-      - "80:80"
-      - "443:443"
-    environment:
-      DOMAIN: ${DOMAIN}
-    volumes:
-      - ./Caddyfile:/etc/caddy/Caddyfile:ro
-      - caddy_data:/data
-      - caddy_config:/config
-    depends_on:
-      - app
-    restart: unless-stopped
-
-volumes:
-  caddy_data:
-  caddy_config:

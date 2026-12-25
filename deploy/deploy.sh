@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Деплой Simple-DnD на VPS: сборка, запуск, регистрация webhook бота.
-# Требования: docker + docker compose plugin, ../.env заполнен, домен A-записью на этот сервер.
+# Деплой Simple-DnD на VPS: сборка образа, запуск app, регистрация webhook бота.
+# Требования: docker + compose plugin, ../.env заполнен, домен A-записью на сервер,
+# системный Caddy с блоком из deploy/Caddyfile (HTTPS терминирует он, не контейнер).
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -25,6 +26,13 @@ fi
 
 docker compose up -d --build
 
+for _ in $(seq 1 30); do
+  curl -fsS http://127.0.0.1:8000/api/health >/dev/null 2>&1 && break
+  sleep 1
+done
+curl -fsS http://127.0.0.1:8000/api/health
+echo
+
 secret_args=()
 if [[ -n "${WEBHOOK_SECRET:-}" ]]; then
   secret_args=(--data-urlencode "secret_token=${WEBHOOK_SECRET}")
@@ -34,4 +42,5 @@ curl -fsS "https://api.telegram.org/bot${BOT_TOKEN}/setWebhook" \
   --data-urlencode "allowed_updates=[\"message\"]" \
   "${secret_args[@]}"
 echo
-echo "Готово: https://${DOMAIN} (webhook: https://${DOMAIN}/bot)"
+echo "Готово: app на 127.0.0.1:8000, webhook https://${DOMAIN}/bot"
+echo "Если ещё не сделано: добавь блок из deploy/Caddyfile в /etc/caddy/Caddyfile (домен ${DOMAIN}) и выполни: systemctl reload caddy"
