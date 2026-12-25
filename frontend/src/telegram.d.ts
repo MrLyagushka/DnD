@@ -1,6 +1,7 @@
 interface TelegramWebApp {
   ready(): void
   expand(): void
+  initData: string
   initDataUnsafe: {
     user?: {
       id: number

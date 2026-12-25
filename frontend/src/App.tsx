@@ -1,10 +1,17 @@
 import { useEffect, useState } from 'react'
+import { ApiError, api } from './api'
+import CreateCharacter from './CreateCharacter'
+import Sheet from './Sheet'
+import type { CharacterSheet, Rules } from './types'
 
-type HealthStatus = 'loading' | 'ok' | 'error'
+type Screen = 'loading' | 'outside' | 'create' | 'sheet' | 'error'
 
 function App() {
   const tg = window.Telegram?.WebApp
-  const [status, setStatus] = useState<HealthStatus>('loading')
+  const [screen, setScreen] = useState<Screen>('loading')
+  const [sheet, setSheet] = useState<CharacterSheet | null>(null)
+  const [rules, setRules] = useState<Rules | null>(null)
+  const [error, setError] = useState('')
 
   useEffect(() => {
     tg?.ready()
@@ -12,14 +19,24 @@ function App() {
   }, [tg])
 
   useEffect(() => {
-    const controller = new AbortController()
-    fetch('/api/health', { signal: controller.signal })
-      .then((res) => setStatus(res.ok ? 'ok' : 'error'))
-      .catch(() => {
-        if (!controller.signal.aborted) setStatus('error')
+    if (!tg?.initData) {
+      setScreen('outside')
+      return
+    }
+    Promise.all([api<CharacterSheet>('/api/character').catch((err: unknown) => {
+      if (err instanceof ApiError && err.status === 404) return null
+      throw err
+    }), api<Rules>('/api/rules')])
+      .then(([character, rulesData]) => {
+        setRules(rulesData)
+        setSheet(character)
+        setScreen(character ? 'sheet' : 'create')
       })
-    return () => controller.abort()
-  }, [])
+      .catch((err: Error) => {
+        setError(err.message)
+        setScreen('error')
+      })
+  }, [tg])
 
   const name = tg?.initDataUnsafe.user?.first_name || 'путник'
 
@@ -28,29 +45,46 @@ function App() {
       <h1 className="greeting">Привет, {name}!</h1>
       <p className="subtitle">Simple DnD — уютные приключения с ИИ-рассказчиком</p>
 
-      <section className="card">
-        <h2 className="card-title">Связь с бэкендом</h2>
-        {status === 'loading' && <p className="status status-loading">Проверяем связь…</p>}
-        {status === 'ok' && <p className="status status-ok">Рассказчик на связи</p>}
-        {status === 'error' && <p className="status status-error">Бэкенд недоступен</p>}
-      </section>
+      {screen === 'loading' && <section className="card"><p>Загружаем приключение…</p></section>}
+
+      {screen === 'error' && (
+        <section className="card">
+          <p className="status status-error">{error}</p>
+          <p>Попробуй открыть приложение заново через кнопку в боте.</p>
+        </section>
+      )}
+
+      {screen === 'outside' && (
+        <section className="card">
+          <h2 className="card-title">Этап 1 — игровое ядро</h2>
+          <p>Создание персонажа, лист и броски уже работают — но для игры нужен вход через Telegram.</p>
+          <p>Открой бота и нажми «⚔️ Играть».</p>
+        </section>
+      )}
+
+      {screen === 'create' && (
+        <CreateCharacter
+          onCreated={(created) => {
+            setSheet(created)
+            setScreen('sheet')
+          }}
+        />
+      )}
+
+      {screen === 'sheet' && sheet && (
+        <Sheet
+          sheet={sheet}
+          abilityNames={rules?.abilities ?? {}}
+          difficultyNames={rules?.difficulties ?? {}}
+        />
+      )}
 
       <section className="card">
-        <h2 className="card-title">Этап 0 — каркас</h2>
-        <p>Совсем скоро здесь появится:</p>
-        <ul className="soon-list">
-          <li>создание твоего персонажа;</li>
-          <li>приключение с ИИ-рассказчиком;</li>
-          <li>голос — играй, просто говоря.</li>
-        </ul>
+        <h2 className="card-title">Дальше</h2>
+        <p>На следующих этапах: ИИ-рассказчик, долгие кампании, голос и бой.</p>
       </section>
 
-      <button
-        className="btn"
-        type="button"
-        disabled
-        title="Правила DnD 5e появятся на следующих этапах"
-      >
+      <button className="btn" type="button" disabled title="Правила DnD 5e появятся на следующих этапах">
         DnD 5e — скоро будет
       </button>
     </main>

@@ -121,6 +121,163 @@ body {
   cursor: not-allowed;
 }
 
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 12px;
+}
+
+.field-label {
+  font-size: 0.85rem;
+  font-weight: 600;
+  opacity: 0.8;
+}
+
+.input {
+  appearance: none;
+  border: 2px solid var(--accent);
+  border-radius: 12px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  padding: 10px 12px;
+  width: 100%;
+}
+
+.input:focus {
+  outline: none;
+  border-color: var(--error);
+}
+
+textarea.input {
+  resize: vertical;
+}
+
+.archetype-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.archetype-option {
+  appearance: none;
+  border: 2px solid transparent;
+  border-radius: 12px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  padding: 10px 12px;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.archetype-option.selected {
+  border-color: var(--error);
+}
+
+.archetype-desc {
+  font-size: 0.85rem;
+  opacity: 0.8;
+}
+
+.archetype-meta {
+  font-size: 0.78rem;
+  opacity: 0.65;
+}
+
+.sheet-meta {
+  font-size: 0.9rem;
+  opacity: 0.8;
+}
+
+.hp-line {
+  font-weight: 700;
+}
+
+.stat-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  margin: 8px 0;
+}
+
+.stat-cell {
+  appearance: none;
+  border: 2px solid transparent;
+  border-radius: 12px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  padding: 8px 4px;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.stat-cell.selected {
+  border-color: var(--error);
+}
+
+.stat-name {
+  font-size: 0.72rem;
+  opacity: 0.75;
+}
+
+.stat-score {
+  font-size: 1.15rem;
+  font-weight: 700;
+}
+
+.stat-mod {
+  font-size: 0.85rem;
+  opacity: 0.8;
+}
+
+.backstory {
+  font-size: 0.9rem;
+  font-style: italic;
+  opacity: 0.85;
+}
+
+.inventory {
+  font-size: 0.9rem;
+}
+
+.roll-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.check-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.9rem;
+}
+
+.roll-result {
+  border-radius: 12px;
+  background: var(--bg);
+  padding: 10px 12px;
+  margin-top: 8px;
+}
+
+.roll-result.fail {
+  opacity: 0.9;
+}
+
+.roll-title {
+  font-size: 0.92rem;
+}
+
 @keyframes fade-in {
   from {
     opacity: 0;
