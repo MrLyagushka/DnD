@@ -6,7 +6,7 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import SessionDep, UserDep, get_active_campaign, get_user_settings, set_active_campaign
-from app.db.models import Campaign, Character, Combat, Message, SceneSummary, User, WorldFact
+from app.db.models import Campaign, Character, Character5e, Combat, Message, SceneSummary, User, WorldFact
 from app.game.rules import ARCHETYPES
 
 router = APIRouter(prefix="/api/slots", tags=["slots"])
@@ -89,6 +89,11 @@ async def select_slot(campaign_id: int, user: UserDep, session: SessionDep) -> d
 @router.delete("/{campaign_id}")
 async def delete_slot(campaign_id: int, user: UserDep, session: SessionDep) -> dict:
     campaign = await _owned_campaign(user, session, campaign_id)
+    await session.execute(
+        delete(Character5e).where(
+            Character5e.character_id.in_(select(Character.id).where(Character.campaign_id == campaign_id))
+        )
+    )
     for model in (Combat, WorldFact, SceneSummary, Message, Character):
         await session.execute(delete(model).where(model.campaign_id == campaign_id))
     await session.delete(campaign)

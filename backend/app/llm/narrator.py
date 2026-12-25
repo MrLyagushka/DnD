@@ -8,16 +8,16 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.game import character_sheet
-from app.db.models import Campaign, Character, Combat, Message, WorldFact
+from app.db.models import Campaign, Character, Character5e, Combat, Message, WorldFact
 from app.llm.prompts import INTRO_INSTRUCTION, INTRO_TEXT, build_system_prompt
 from app.llm.tools import (
-    TOOLS,
     StreamSanitizer,
     cards_summary,
     execute_tool,
     strip_mechanics,
     tool_call_message,
     tool_result_message,
+    tools_for,
 )
 from app.memory.summarizer import RAW_WINDOW, fit_prompt_budget, maintain_memory, memory_block
 
@@ -79,8 +79,17 @@ async def run_turn(
     history = await _history_messages(session, campaign.id)
     is_intro = not history and user_text == INTRO_TEXT
     combat = (await session.execute(select(Combat).where(Combat.campaign_id == campaign.id))).scalar_one_or_none()
+    row5e = None
+    if campaign.system == "5e":
+        row5e = (
+            await session.execute(select(Character5e).where(Character5e.character_id == character.id))
+        ).scalar_one_or_none()
     system = build_system_prompt(
-        character_sheet(character), facts, await memory_block(session, campaign.id), combat.state if combat else None
+        character_sheet(character, campaign.system, row5e.state if row5e else None),
+        facts,
+        await memory_block(session, campaign.id),
+        combat.state if combat else None,
+        system=campaign.system,
     )
     user_content = INTRO_INSTRUCTION if is_intro else user_text
     messages = fit_prompt_budget(
@@ -95,7 +104,7 @@ async def run_turn(
     for round_no in range(MAX_TOOL_ROUNDS + 1):
         kwargs: dict = {"model": model, "messages": messages, "stream": True}
         if round_no < MAX_TOOL_ROUNDS:
-            kwargs["tools"] = TOOLS
+            kwargs["tools"] = tools_for(campaign.system)
         stream = await llm.chat.completions.create(**kwargs)
         sanitizer = StreamSanitizer()
         round_text: list[str] = []
@@ -140,7 +149,11 @@ async def run_turn(
     )
     session.add(assistant)
     await session.commit()
-    yield {"type": "done", "message_id": assistant.id, "character": character_sheet(character)}
+    yield {
+        "type": "done",
+        "message_id": assistant.id,
+        "character": character_sheet(character, campaign.system, row5e.state if row5e else None),
+    }
 
     try:
         await maintain_memory(session, campaign.id, llm, summary_model)

@@ -161,9 +161,10 @@ function App() {
                   sheet={sheet}
                   abilityNames={rules?.abilities ?? {}}
                   difficultyNames={rules?.difficulties ?? {}}
+                  onSheetUpdate={setSheet}
                 />
                 <button className="btn" type="button" onClick={() => setShow5e(true)}>
-                  DnD 5e — скоро будет
+                  🎲 DnD 5e
                 </button>
               </div>
             )}
@@ -189,7 +190,7 @@ function App() {
           </section>
 
           <button className="btn" type="button" onClick={() => setShow5e(true)}>
-            DnD 5e — скоро будет
+            🎲 DnD 5e
           </button>
         </>
       )}
@@ -197,15 +198,13 @@ function App() {
       {show5e && (
         <div className="overlay" onClick={() => setShow5e(false)}>
           <section className="card overlay-card" onClick={(e) => e.stopPropagation()}>
-            <h2 className="card-title">🎲 DnD 5e — скоро будет</h2>
+            <h2 className="card-title">🎲 DnD 5e уже в игре</h2>
             <p>
-              Сейчас приключение работает на упрощённой демо-системе: 6 характеристик, проверки d20,
-              бой, уровни и XP.
+              Создай новую игру (🎮 Игры → новая) и выбери правила «DnD 5e (ядро)»: 18 навыков
+              с владением, бонус мастерства, спасброски, ячейки заклинаний, короткий и длинный
+              отдых, повышения характеристик на 4/8/12/16/19 уровнях.
             </p>
-            <p>
-              Полные правила DnD 5e — классы, заклинания, слоты ячеек, отдых и черты — появятся
-              в следующих версиях. Твои кампании сохранятся.
-            </p>
+            <p>Старые игры продолжают жить по демо-правилам — ничего не потеряется.</p>
             <button type="button" className="btn" onClick={() => setShow5e(false)}>
               Понятно
             </button>

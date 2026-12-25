@@ -41,14 +41,25 @@ class Character(Base):
 
 
 class Campaign(Base):
-    """A game slot: one campaign per slot, several slots per user."""
+    """A game slot: one campaign per slot, several slots per user; system = demo | 5e."""
 
     __tablename__ = "campaigns"
 
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
     name: Mapped[str] = mapped_column(String(60), default="Кампания")
+    system: Mapped[str] = mapped_column(String(10), default="demo", server_default="demo")
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+
+
+class Character5e(Base):
+    """5e state of a character: skill/save proficiencies, hit dice, spell slots, pending ASI."""
+
+    __tablename__ = "characters_5e"
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    character_id: Mapped[int] = mapped_column(ForeignKey("characters.id"), unique=True, index=True)
+    state: Mapped[dict] = mapped_column(JSON)
 
 
 class UserSettings(Base):

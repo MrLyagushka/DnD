@@ -121,6 +121,7 @@ async def test_legacy_migration_preserves_game(tmp_path: Path) -> None:
     async with chat_client(tmp_path, FakeLLM([])) as (client, _app):
         sheet = (await client.get("/api/character", headers=AUTH)).json()
         assert sheet["name"] == "Лягуш" and sheet["hp"] == 9 and sheet["max_hp"] == 12
+        assert sheet["system"] == "demo"  # колонка system добавлена ALTERом со значением по умолчанию
         history = (await client.get("/api/game/history", headers=AUTH)).json()["messages"]
         assert [m["content"] for m in history] == ["Старая история."]
         slots = (await client.get("/api/slots", headers=AUTH)).json()["slots"]

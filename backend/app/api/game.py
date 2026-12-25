@@ -10,10 +10,18 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import SessionDep, UserDep, get_active_campaign, get_active_character, set_active_campaign
 from app.api.slots import MAX_SLOTS
-from app.db.models import Campaign, Character, User
+from app.db.models import Campaign, Character, Character5e, User
 from app.game.combat import xp_to_next
 from app.game.dice import DiceError, roll_check, roll_dice
 from app.game.rules import ABILITIES, ARCHETYPES, DIFFICULTIES, ability_modifier, new_character
+from app.game.rules5e import (
+    CLASSES,
+    SKILLS,
+    new_5e_state,
+    proficiency_bonus,
+    starting_hp_5e,
+    xp_to_next_5e,
+)
 
 router = APIRouter(prefix="/api", tags=["game"])
 
@@ -25,6 +33,13 @@ class CharacterCreate(BaseModel):
     archetype: str
     backstory: str = Field(default="", max_length=1000)
     difficulty: str = "normal"
+    system: Literal["demo", "5e"] = "demo"
+
+
+class AsiRequest(BaseModel):
+    """Body of POST /api/character/asi: +2 to one ability (5e level-up reward)."""
+
+    ability: str
 
 
 class RollRequest(BaseModel):
@@ -38,15 +53,16 @@ class RollRequest(BaseModel):
     notation: str = Field(default="1d20", max_length=20)
 
 
-def character_sheet(character: Character) -> dict:
-    """Serialize a character with derived ability modifiers."""
-    return {
+def character_sheet(character: Character, system: str = "demo", state5e: dict | None = None) -> dict:
+    """Serialize a character with derived ability modifiers (+ 5e block for 5e games)."""
+    sheet = {
         "id": character.id,
         "name": character.name,
         "archetype": character.archetype,
         "archetype_name": ARCHETYPES[character.archetype].name,
         "backstory": character.backstory,
         "difficulty": character.difficulty,
+        "system": system,
         "stats": character.stats,
         "modifiers": {key: ability_modifier(score) for key, score in character.stats.items()},
         "hp": character.hp,
@@ -57,6 +73,37 @@ def character_sheet(character: Character) -> dict:
         "abilities": character.abilities,
         "inventory": character.inventory,
     }
+    if system == "5e":
+        cls = CLASSES[character.archetype]
+        sheet["xp_to_next"] = xp_to_next_5e(character.level, character.xp)
+        sheet["class_name"] = cls["name"]
+        sheet["proficiency_bonus"] = proficiency_bonus(character.level)
+        sheet["casting_ability"] = cls["casting"]["ability"] if cls["casting"] else None
+        if state5e is not None:
+            sheet["skills"] = [
+                {"key": key, "name": name, "ability_name": ABILITIES[ability], "proficient": key in state5e["skills"]}
+                for key, (name, ability) in SKILLS.items()
+            ]
+            sheet["saves_proficient"] = state5e["saves"]
+            sheet["spell_slots"] = state5e["slots"]
+            sheet["hit_dice"] = {
+                "die": state5e["hit_dice"]["die"],
+                "total": character.level,
+                "spent": state5e["hit_dice"]["spent"],
+            }
+            sheet["pending_asi"] = state5e["pending_asi"]
+    return sheet
+
+
+async def full_sheet(session: AsyncSession, character: Character, campaign: Campaign) -> dict:
+    """Character sheet with the campaign system and (for 5e) the persisted 5e state."""
+    state = None
+    if campaign.system == "5e":
+        row = (
+            await session.execute(select(Character5e).where(Character5e.character_id == character.id))
+        ).scalar_one_or_none()
+        state = row.state if row is not None else None
+    return character_sheet(character, campaign.system, state)
 
 
 async def _get_character(user: User, session: AsyncSession) -> Character | None:
@@ -70,6 +117,9 @@ async def rules() -> dict:
         "abilities": ABILITIES,
         "difficulties": DIFFICULTIES,
         "archetypes": [asdict(a) for a in ARCHETYPES.values()],
+        "systems": {"demo": "Демо (лайт)", "5e": "DnD 5e (ядро)"},
+        "skills": [{"key": key, "name": name, "ability": ability} for key, (name, ability) in SKILLS.items()],
+        "classes": CLASSES,
     }
 
 
@@ -80,23 +130,30 @@ async def create_character(body: CharacterCreate, user: UserDep, session: Sessio
         fields = new_character(body.name, body.archetype, body.backstory, body.difficulty)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+    if body.system == "5e":
+        start_hp = starting_hp_5e(body.archetype, fields["stats"])
+        fields["hp"] = fields["max_hp"] = start_hp
     campaign = await get_active_campaign(user, session)
     if campaign is not None:
         if await _get_character(user, session) is not None:
             raise HTTPException(status_code=409, detail="персонаж уже создан")
+        campaign.system = body.system
     else:
         count = (await session.execute(select(func.count(Campaign.id)).where(Campaign.user_id == user.id))).scalar_one()
         if count >= MAX_SLOTS:
             raise HTTPException(status_code=409, detail=f"достигнут лимит игр ({MAX_SLOTS}) — удали одну")
-        campaign = Campaign(user_id=user.id, name=body.name)
+        campaign = Campaign(user_id=user.id, name=body.name, system=body.system)
         session.add(campaign)
         await session.flush()
         await set_active_campaign(user, campaign.id, session)
     character = Character(campaign_id=campaign.id, **fields)
     campaign.name = body.name
     session.add(character)
+    await session.flush()
+    if body.system == "5e":
+        session.add(Character5e(character_id=character.id, state=new_5e_state(body.archetype)))
     await session.commit()
-    return character_sheet(character)
+    return await full_sheet(session, character, campaign)
 
 
 @router.get("/character")
@@ -105,7 +162,30 @@ async def get_character(user: UserDep, session: SessionDep) -> dict:
     character = await _get_character(user, session)
     if character is None:
         raise HTTPException(status_code=404, detail="персонаж не создан")
-    return character_sheet(character)
+    campaign = await get_active_campaign(user, session)
+    return await full_sheet(session, character, campaign)
+
+
+@router.post("/character/asi")
+async def spend_asi(body: AsiRequest, user: UserDep, session: SessionDep) -> dict:
+    """5e: потратить повышение характеристик (+2 к одной, максимум 20)."""
+    character = await _get_character(user, session)
+    campaign = await get_active_campaign(user, session)
+    if character is None or campaign is None or campaign.system != "5e":
+        raise HTTPException(status_code=404, detail="нет 5e-персонажа")
+    row = (
+        await session.execute(select(Character5e).where(Character5e.character_id == character.id))
+    ).scalar_one_or_none()
+    if row is None or row.state["pending_asi"] <= 0:
+        raise HTTPException(status_code=409, detail="нет доступных повышений характеристик")
+    if body.ability not in ABILITIES:
+        raise HTTPException(status_code=422, detail=f"неизвестная характеристика: {body.ability}")
+    if character.stats[body.ability] > 18:
+        raise HTTPException(status_code=422, detail="характеристика уже на максимуме (20)")
+    character.stats = {**character.stats, body.ability: character.stats[body.ability] + 2}
+    row.state = {**row.state, "pending_asi": row.state["pending_asi"] - 1}
+    await session.commit()
+    return await full_sheet(session, character, campaign)
 
 
 @router.post("/game/roll")

@@ -604,6 +604,27 @@ input[type='range'] {
   white-space: nowrap;
 }
 
+.skill-list {
+  list-style: none;
+  margin: 0 0 8px;
+  padding: 0;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 2px 12px;
+  font-size: 0.88rem;
+}
+
+.skill-proficient {
+  font-weight: 600;
+}
+
+.asi-block {
+  margin-top: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
 .overlay {
   position: fixed;
   inset: 0;

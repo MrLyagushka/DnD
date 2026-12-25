@@ -91,6 +91,41 @@ function CardView({ card }: { card: GameCard }) {
       <div className="game-card">
         ✨ +{card.amount} XP{card.reason ? ` — ${card.reason}` : ''} · уровень {card.level} ({card.xp}/{card.xp_to_next})
         {card.leveled_up && <div className="status-ok">🎉 Новый уровень! Максимум HP вырос до {card.max_hp}</div>}
+        {card.pending_asi ? <div className="status-ok">📈 Доступно повышение характеристик (+2) — в листе персонажа</div> : null}
+      </div>
+    )
+  }
+  if (card.kind === 'skill_check' || card.kind === 'save') {
+    const label = card.critical ? 'Критический успех!' : card.fumble ? 'Критический провал!' : card.success ? 'Успех' : 'Неудача'
+    const cls = card.critical || card.success ? 'status-ok' : 'status-error'
+    const title = card.kind === 'skill_check' ? `Навык: ${card.skill_name}` : `Спасбросок: ${card.ability_name}`
+    return (
+      <div className="game-card">
+        🎲 {title}{card.proficient ? ' ✓ владение' : ''}
+        {card.reason ? ` — ${card.reason}` : ''}
+        <div>
+          d20 = {card.kept} {card.modifier >= 0 ? '+' : '−'} {Math.abs(card.modifier)} = <b>{card.total}</b> vs DC {card.dc}{' '}
+          <span className={cls}>{label}</span>
+        </div>
+      </div>
+    )
+  }
+  if (card.kind === 'spell') {
+    return (
+      <div className="game-card">
+        ✨ Заклинание: {card.name}{' '}
+        {card.cantrip ? '(фокус)' : `· ячейка ${card.level} уровня, осталось ${card.slots_left}`}
+      </div>
+    )
+  }
+  if (card.kind === 'rest') {
+    return card.rest === 'short' ? (
+      <div className="game-card">
+        🏕 Короткий отдых: +{card.healed} HP → {card.hp}/{card.max_hp} · костей хитов осталось {card.hit_dice_left}
+      </div>
+    ) : (
+      <div className="game-card">
+        🌙 Длинный отдых: HP {card.hp}/{card.max_hp}, ячейки и кости хитов восстановлены
       </div>
     )
   }

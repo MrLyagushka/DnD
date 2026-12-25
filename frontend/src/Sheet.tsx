@@ -1,24 +1,52 @@
+import { useState } from 'react'
+import { api } from './api'
 import type { CharacterSheet } from './types'
 
 interface Props {
   sheet: CharacterSheet
   abilityNames: Record<string, string>
   difficultyNames: Record<string, string>
+  onSheetUpdate?: (sheet: CharacterSheet) => void
 }
 
 function formatModifier(value: number): string {
   return value >= 0 ? `+${value}` : `${value}`
 }
 
-function Sheet({ sheet, abilityNames, difficultyNames }: Props) {
+function Sheet({ sheet, abilityNames, difficultyNames, onSheetUpdate }: Props) {
+  const [asiAbility, setAsiAbility] = useState('strength')
+  const [asiBusy, setAsiBusy] = useState(false)
+  const [asiError, setAsiError] = useState('')
+  const is5e = sheet.system === '5e'
+
+  const spendAsi = async () => {
+    setAsiBusy(true)
+    setAsiError('')
+    try {
+      const updated = await api<CharacterSheet>('/api/character/asi', {
+        method: 'POST',
+        body: JSON.stringify({ ability: asiAbility }),
+      })
+      onSheetUpdate?.(updated)
+    } catch (err) {
+      setAsiError(err instanceof Error ? err.message : 'Не удалось повысить характеристику')
+    } finally {
+      setAsiBusy(false)
+    }
+  }
+
   return (
     <>
       <section className="card">
         <h2 className="card-title">{sheet.name}</h2>
         <p className="sheet-meta">
-          {sheet.archetype_name} · уровень {sheet.level} · XP {sheet.xp}/{sheet.xp_to_next} · сложность:{' '}
+          {is5e ? sheet.class_name : sheet.archetype_name} · уровень {sheet.level} ·{' '}
+          {is5e ? `XP ${sheet.xp} (до следующего: ${sheet.xp_to_next})` : `XP ${sheet.xp}/${sheet.xp_to_next}`} · сложность:{' '}
           {difficultyNames[sheet.difficulty] ?? sheet.difficulty}
         </p>
+        {is5e && (
+          <p className="sheet-meta">🎖 Бонус мастерства: {formatModifier(sheet.proficiency_bonus ?? 2)}</p>
+        )}
         <p className="hp-line">❤️ {sheet.hp} / {sheet.max_hp}</p>
         <div className="stat-grid">
           {Object.entries(sheet.stats).map(([key, score]) => (
@@ -31,6 +59,54 @@ function Sheet({ sheet, abilityNames, difficultyNames }: Props) {
         </div>
         {sheet.backstory && <p className="backstory">{sheet.backstory}</p>}
       </section>
+
+      {is5e && sheet.skills && (
+        <section className="card">
+          <h2 className="card-title">Навыки 5e</h2>
+          <ul className="skill-list">
+            {sheet.skills.map((s) => (
+              <li key={s.key} className={s.proficient ? 'skill-proficient' : ''}>
+                {s.proficient ? '✓ ' : ''}{s.name} <span className="sheet-hint">({s.ability_name})</span>
+              </li>
+            ))}
+          </ul>
+          <p className="sheet-meta">
+            Спасброски с владением:{' '}
+            {(sheet.saves_proficient ?? []).map((k) => abilityNames[k] ?? k).join(', ')}
+          </p>
+          {sheet.hit_dice && (
+            <p className="sheet-meta">
+              🎲 Кости хитов: d{sheet.hit_dice.die}, осталось {sheet.hit_dice.total - sheet.hit_dice.spent}/{sheet.hit_dice.total}
+            </p>
+          )}
+          {sheet.spell_slots && Object.keys(sheet.spell_slots).length > 0 && (
+            <p className="sheet-meta">
+              ✨ Ячейки:{' '}
+              {Object.entries(sheet.spell_slots)
+                .map(([lvl, s]) => `ур.${lvl}: ${s.max - s.used}/${s.max}`)
+                .join(' · ')}
+            </p>
+          )}
+          {(sheet.pending_asi ?? 0) > 0 && (
+            <div className="asi-block">
+              <p className="status-ok">📈 Повышение характеристик: +2 к одной (осталось {sheet.pending_asi})</p>
+              <div className="chat-input-row">
+                <select className="input" value={asiAbility} onChange={(e) => setAsiAbility(e.target.value)}>
+                  {Object.entries(sheet.stats).map(([key]) => (
+                    <option key={key} value={key} disabled={sheet.stats[key] > 18}>
+                      {abilityNames[key] ?? key} ({sheet.stats[key]})
+                    </option>
+                  ))}
+                </select>
+                <button type="button" className="btn" disabled={asiBusy} onClick={() => void spendAsi()}>
+                  {asiBusy ? '…' : '+2'}
+                </button>
+              </div>
+              {asiError && <p className="status status-error">{asiError}</p>}
+            </div>
+          )}
+        </section>
+      )}
 
       <section className="card">
         <h2 className="card-title">Способности и снаряжение</h2>

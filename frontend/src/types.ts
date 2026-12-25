@@ -8,10 +8,28 @@ export interface Archetype {
   inventory: string[]
 }
 
+export interface SkillInfo {
+  key: string
+  name: string
+  ability_name: string
+  proficient: boolean
+}
+
+export interface ClassInfo {
+  name: string
+  hit_die: number
+  saves: string[]
+  skills: string[]
+  casting: { ability: string; table: string } | null
+}
+
 export interface Rules {
   abilities: Record<string, string>
   difficulties: Record<string, string>
   archetypes: Archetype[]
+  systems: Record<string, string>
+  skills: { key: string; name: string; ability: string }[]
+  classes: Record<string, ClassInfo>
 }
 
 export interface CharacterSheet {
@@ -21,6 +39,7 @@ export interface CharacterSheet {
   archetype_name: string
   backstory: string
   difficulty: string
+  system: 'demo' | '5e'
   stats: Record<string, number>
   modifiers: Record<string, number>
   hp: number
@@ -30,6 +49,14 @@ export interface CharacterSheet {
   xp_to_next: number
   abilities: string[]
   inventory: string[]
+  class_name?: string
+  proficiency_bonus?: number
+  casting_ability?: string | null
+  skills?: SkillInfo[]
+  saves_proficient?: string[]
+  spell_slots?: Record<string, { max: number; used: number }>
+  hit_dice?: { die: number; total: number; spent: number }
+  pending_asi?: number
 }
 
 export interface CheckResult {
@@ -109,7 +136,12 @@ export type GameCard =
       leveled_up: boolean
       hp: number
       max_hp: number
+      pending_asi?: number
     }
+  | ({ kind: 'skill_check'; skill_name: string; ability_name: string; proficient: boolean; reason: string } & CheckResult)
+  | ({ kind: 'save'; ability_name: string; proficient: boolean; reason: string } & CheckResult)
+  | { kind: 'spell'; name: string; level: number; cantrip: boolean; slots_left?: number }
+  | { kind: 'rest'; rest: 'short' | 'long'; healed?: number; hit_dice_left: number; hp: number; max_hp: number }
 
 export interface ChatMessage {
   id: number
