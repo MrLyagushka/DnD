@@ -1,0 +1,117 @@
+"""One game turn: prompt assembly, streaming LLM call, tool loop, persistence."""
+
+import json
+from collections.abc import AsyncIterator
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.api.game import character_sheet
+from app.db.models import Campaign, Character, Message, WorldFact
+from app.llm.prompts import INTRO_INSTRUCTION, INTRO_TEXT, build_system_prompt
+from app.llm.tools import TOOLS, cards_summary, execute_tool, tool_call_message, tool_result_message
+
+MAX_TOOL_ROUNDS = 6
+HISTORY_WINDOW = 20
+HISTORY_CHAR_BUDGET = 24_000
+
+
+async def _history_messages(session: AsyncSession, campaign_id: int) -> list[dict]:
+    """Last K messages as LLM messages; mechanics cards become a recap line."""
+    rows = (
+        (
+            await session.execute(
+                select(Message)
+                .where(Message.campaign_id == campaign_id)
+                .order_by(Message.id.desc())
+                .limit(HISTORY_WINDOW)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    messages = []
+    for row in reversed(rows):
+        content = row.content
+        if row.role == "assistant" and row.cards:
+            content += f"\n[механика: {cards_summary(row.cards)}]"
+        messages.append({"role": row.role, "content": content})
+    while len(messages) > 2 and sum(len(m["content"]) for m in messages) > HISTORY_CHAR_BUDGET:
+        messages.pop(0)
+    return messages
+
+
+def _accumulate_tool_call(acc: dict, delta) -> None:
+    """Merge a streamed tool_call delta into the per-index accumulator."""
+    if delta.id:
+        acc["id"] = delta.id
+    if delta.function:
+        if delta.function.name:
+            acc["name"] += delta.function.name
+        if delta.function.arguments:
+            acc["arguments"] += delta.function.arguments
+
+
+async def run_turn(
+    session: AsyncSession, campaign: Campaign, character: Character, user_text: str, llm, model: str
+) -> AsyncIterator[dict]:
+    """Run one turn, yielding SSE events: card / delta / done.
+
+    The user message is persisted before the LLM call so it survives errors;
+    the assistant message (text + cards) is saved after the stream completes.
+    """
+    facts = [
+        {"key": f.key, "fact": f.fact}
+        for f in (await session.execute(select(WorldFact).where(WorldFact.campaign_id == campaign.id))).scalars()
+    ]
+    history = await _history_messages(session, campaign.id)
+    is_intro = not history and user_text == INTRO_TEXT
+    system = build_system_prompt(character_sheet(character), facts)
+    user_content = INTRO_INSTRUCTION if is_intro else user_text
+    messages = [{"role": "system", "content": system}, *history, {"role": "user", "content": user_content}]
+
+    session.add(Message(campaign_id=campaign.id, role="user", content=user_text))
+    await session.commit()
+
+    cards: list[dict] = []
+    text_parts: list[str] = []
+    for round_no in range(MAX_TOOL_ROUNDS + 1):
+        kwargs: dict = {"model": model, "messages": messages, "stream": True}
+        if round_no < MAX_TOOL_ROUNDS:
+            kwargs["tools"] = TOOLS
+        stream = await llm.chat.completions.create(**kwargs)
+        round_text: list[str] = []
+        calls: dict[int, dict] = {}
+        async for chunk in stream:
+            if not chunk.choices:
+                continue
+            delta = chunk.choices[0].delta
+            if delta is None:
+                continue
+            if delta.content:
+                round_text.append(delta.content)
+                yield {"type": "delta", "text": delta.content}
+            for tc in delta.tool_calls or []:
+                _accumulate_tool_call(calls.setdefault(tc.index, {"id": "", "name": "", "arguments": ""}), tc)
+        text = "".join(round_text)
+        if text:
+            text_parts.append(text)
+        if not calls:
+            break
+        ordered = [calls[i] for i in sorted(calls)]
+        messages.append(tool_call_message(ordered, text))
+        for call in ordered:
+            try:
+                args = json.loads(call["arguments"] or "{}")
+            except json.JSONDecodeError:
+                args = {}
+            result, card = await execute_tool(call["name"], args, character, campaign, session)
+            if card is not None:
+                cards.append(card)
+                yield {"type": "card", "card": card}
+            messages.append(tool_result_message(call["id"], result))
+
+    assistant = Message(campaign_id=campaign.id, role="assistant", content="\n".join(text_parts).strip(), cards=cards)
+    session.add(assistant)
+    await session.commit()
+    yield {"type": "done", "message_id": assistant.id, "character": character_sheet(character)}

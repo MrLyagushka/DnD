@@ -1,14 +1,17 @@
 import { useEffect, useState } from 'react'
 import { ApiError, api } from './api'
+import Chat from './Chat'
 import CreateCharacter from './CreateCharacter'
 import Sheet from './Sheet'
 import type { CharacterSheet, Rules } from './types'
 
-type Screen = 'loading' | 'outside' | 'create' | 'sheet' | 'error'
+type Screen = 'loading' | 'outside' | 'create' | 'game' | 'error'
+type Tab = 'chat' | 'sheet'
 
 function App() {
   const tg = window.Telegram?.WebApp
   const [screen, setScreen] = useState<Screen>('loading')
+  const [tab, setTab] = useState<Tab>('chat')
   const [sheet, setSheet] = useState<CharacterSheet | null>(null)
   const [rules, setRules] = useState<Rules | null>(null)
   const [error, setError] = useState('')
@@ -30,7 +33,7 @@ function App() {
       .then(([character, rulesData]) => {
         setRules(rulesData)
         setSheet(character)
-        setScreen(character ? 'sheet' : 'create')
+        setScreen(character ? 'game' : 'create')
       })
       .catch((err: Error) => {
         setError(err.message)
@@ -56,8 +59,8 @@ function App() {
 
       {screen === 'outside' && (
         <section className="card">
-          <h2 className="card-title">Этап 1 — игровое ядро</h2>
-          <p>Создание персонажа, лист и броски уже работают — но для игры нужен вход через Telegram.</p>
+          <h2 className="card-title">Этап 2 — ИИ-рассказчик</h2>
+          <p>Приключение с ИИ-рассказчиком уже ждёт — но для игры нужен вход через Telegram.</p>
           <p>Открой бота и нажми «⚔️ Играть».</p>
         </section>
       )}
@@ -66,22 +69,43 @@ function App() {
         <CreateCharacter
           onCreated={(created) => {
             setSheet(created)
-            setScreen('sheet')
+            setScreen('game')
           }}
         />
       )}
 
-      {screen === 'sheet' && sheet && (
-        <Sheet
-          sheet={sheet}
-          abilityNames={rules?.abilities ?? {}}
-          difficultyNames={rules?.difficulties ?? {}}
-        />
+      {screen === 'game' && sheet && (
+        <>
+          <nav className="tabs">
+            <button
+              type="button"
+              className={`tab ${tab === 'chat' ? 'tab-active' : ''}`}
+              onClick={() => setTab('chat')}
+            >
+              🕯️ Чат
+            </button>
+            <button
+              type="button"
+              className={`tab ${tab === 'sheet' ? 'tab-active' : ''}`}
+              onClick={() => setTab('sheet')}
+            >
+              📜 Лист
+            </button>
+          </nav>
+          {tab === 'chat' && <Chat sheet={sheet} onSheetUpdate={setSheet} />}
+          {tab === 'sheet' && (
+            <Sheet
+              sheet={sheet}
+              abilityNames={rules?.abilities ?? {}}
+              difficultyNames={rules?.difficulties ?? {}}
+            />
+          )}
+        </>
       )}
 
       <section className="card">
         <h2 className="card-title">Дальше</h2>
-        <p>На следующих этапах: ИИ-рассказчик, долгие кампании, голос и бой.</p>
+        <p>На следующих этапах: память долгих кампаний, голос и бой.</p>
       </section>
 
       <button className="btn" type="button" disabled title="Правила DnD 5e появятся на следующих этапах">

@@ -12,11 +12,13 @@ from aiogram.types import Update
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
+from openai import AsyncOpenAI
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 import app.db.models  # noqa: F401  — регистрирует таблицы в Base.metadata
 from app.api.auth import AuthError, validate_init_data
+from app.api.chat import router as chat_router
 from app.api.game import router as game_router
 from app.bot.handlers import build_router
 from app.config import Settings, get_settings
@@ -39,6 +41,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         await init_db(engine)
         app.state.engine = engine
         app.state.sessionmaker = async_sessionmaker(engine, expire_on_commit=False)
+        app.state.llm = (
+            AsyncOpenAI(api_key=settings.dashscope_api_key, base_url=settings.llm_base_url)
+            if settings.dashscope_api_key
+            else None
+        )
         if settings.bot_token:
             bot = Bot(token=settings.bot_token, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
             dispatcher = Dispatcher()
@@ -48,17 +55,26 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         yield
         if app.state.bot is not None:
             await app.state.bot.session.close()
+        if app.state.llm is not None:
+            await app.state.llm.close()
         await engine.dispose()
 
     app = FastAPI(title="Simple-DnD", lifespan=lifespan)
     app.state.settings = settings
     app.state.bot = None
     app.state.dispatcher = None
+    app.state.llm = None
     app.include_router(game_router)
+    app.include_router(chat_router)
 
     @app.get("/api/health")
     async def health() -> dict:
-        return {"status": "ok", "stage": 1, "bot_configured": bool(settings.bot_token)}
+        return {
+            "status": "ok",
+            "stage": 2,
+            "bot_configured": bool(settings.bot_token),
+            "llm_configured": bool(settings.dashscope_api_key),
+        }
 
     @app.post("/api/auth")
     async def auth(body: AuthRequest) -> dict:

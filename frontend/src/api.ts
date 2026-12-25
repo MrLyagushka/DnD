@@ -1,3 +1,5 @@
+import type { SseEvent } from './types'
+
 export class ApiError extends Error {
   status: number
 
@@ -22,4 +24,31 @@ export async function api<T>(path: string, options: RequestInit = {}): Promise<T
     throw new ApiError(res.status, body?.detail ?? `Ошибка ${res.status}`)
   }
   return (await res.json()) as T
+}
+
+export async function apiStream(path: string, body: unknown, onEvent: (event: SseEvent) => void): Promise<void> {
+  const initData = window.Telegram?.WebApp?.initData ?? ''
+  const res = await fetch(path, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `tma ${initData}` },
+    body: JSON.stringify(body),
+  })
+  if (!res.ok || !res.body) {
+    const errBody = (await res.json().catch(() => null)) as { detail?: string } | null
+    throw new ApiError(res.status, errBody?.detail ?? `Ошибка ${res.status}`)
+  }
+  const reader = res.body.getReader()
+  const decoder = new TextDecoder()
+  let buffer = ''
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) break
+    buffer += decoder.decode(value, { stream: true })
+    const blocks = buffer.split('\n\n')
+    buffer = blocks.pop() ?? ''
+    for (const block of blocks) {
+      const line = block.split('\n').find((l) => l.startsWith('data: '))
+      if (line) onEvent(JSON.parse(line.slice(6)) as SseEvent)
+    }
+  }
 }
