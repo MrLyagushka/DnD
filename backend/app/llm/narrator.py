@@ -9,12 +9,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.game import character_sheet
 from app.db.models import Campaign, Character, Character5e, Combat, Message, WorldFact
+from app.llm.guards import spell_requested
 from app.llm.prompts import INTRO_INSTRUCTION, INTRO_TEXT, build_system_prompt
+from app.llm.sanitize import StreamSanitizer, strip_mechanics
 from app.llm.tools import (
-    StreamSanitizer,
     cards_summary,
     execute_tool,
-    strip_mechanics,
     tool_call_message,
     tool_result_message,
     tools_for,
@@ -26,8 +26,11 @@ logger = logging.getLogger(__name__)
 MAX_TOOL_ROUNDS = 6
 
 
-async def _history_messages(session: AsyncSession, campaign_id: int) -> list[dict]:
-    """Last K messages as LLM messages; mechanics cards become a recap line."""
+async def _history_messages(session: AsyncSession, campaign_id: int) -> tuple[list[dict], list[str]]:
+    """Last K messages as LLM messages plus a separate recap of their mechanics.
+
+    The recap goes into the system prompt: inside assistant turns the model copied it to the player.
+    """
     rows = (
         (
             await session.execute(
@@ -37,13 +40,13 @@ async def _history_messages(session: AsyncSession, campaign_id: int) -> list[dic
         .scalars()
         .all()
     )
-    messages = []
+    messages, recaps = [], []
     for row in reversed(rows):
         content = strip_mechanics(row.content)
         if row.role == "assistant" and row.cards:
-            content += f"\n[механика: {cards_summary(row.cards)}]"
+            recaps.append(cards_summary(row.cards))
         messages.append({"role": row.role, "content": content})
-    return messages
+    return messages, recaps[-5:]
 
 
 def _accumulate_tool_call(acc: dict, delta) -> None:
@@ -76,7 +79,8 @@ async def run_turn(
         {"key": f.key, "fact": f.fact}
         for f in (await session.execute(select(WorldFact).where(WorldFact.campaign_id == campaign.id))).scalars()
     ]
-    history = await _history_messages(session, campaign.id)
+    history, recaps = await _history_messages(session, campaign.id)
+    last_reply = next((m["content"] for m in reversed(history) if m["role"] == "assistant"), "")
     is_intro = not history and user_text == INTRO_TEXT
     combat = (await session.execute(select(Combat).where(Combat.campaign_id == campaign.id))).scalar_one_or_none()
     row5e = None
@@ -93,6 +97,9 @@ async def run_turn(
         story=campaign.story,
         dm_secret=campaign.dm_secret,
     )
+    if recaps:
+        system += "\n\nЖурнал механики прошлых ходов (служебный, уже применён кодом; в ответ не копируй):\n"
+        system += "\n".join(f"- {r}" for r in recaps)
     user_content = INTRO_INSTRUCTION if is_intro else user_text
     messages = fit_prompt_budget(
         [{"role": "system", "content": system}, *history, {"role": "user", "content": user_content}]
@@ -103,12 +110,14 @@ async def run_turn(
 
     cards: list[dict] = []
     text_parts: list[str] = []
+    tool_names = {t["function"]["name"] for t in tools_for(campaign.system)}
+    spell_cast = spell_refused = False
     for round_no in range(MAX_TOOL_ROUNDS + 1):
         kwargs: dict = {"model": model, "messages": messages, "stream": True}
         if round_no < MAX_TOOL_ROUNDS:
             kwargs["tools"] = tools_for(campaign.system)
         stream = await llm.chat.completions.create(**kwargs)
-        sanitizer = StreamSanitizer()
+        sanitizer = StreamSanitizer(tool_names if round_no < MAX_TOOL_ROUNDS else None)
         round_text: list[str] = []
         calls: dict[int, dict] = {}
         async for chunk in stream:
@@ -132,15 +141,45 @@ async def run_turn(
         if text:
             text_parts.append(text)
         if not calls:
+            # вызовы, написанные текстом вместо function-calling, тоже выполняем
+            calls = {
+                i: {"id": f"text_{round_no}_{i}", "name": name, "arguments": json.dumps(args, ensure_ascii=False)}
+                for i, (name, args) in enumerate(sanitizer.calls)
+            }
+        if not calls:
             break
         ordered = [calls[i] for i in sorted(calls)]
         messages.append(tool_call_message(ordered, text))
         for call in ordered:
+            name = call["name"]
             try:
                 args = json.loads(call["arguments"] or "{}")
-            except json.JSONDecodeError:
-                args = {}
-            result, card = await execute_tool(call["name"], args, character, campaign, session)
+                if not isinstance(args, dict):
+                    raise ValueError
+            except ValueError:
+                args = None
+            magic_attack = (
+                campaign.system == "5e"
+                and name == "player_attack"
+                and args is not None
+                and args.get("ability") in ("intelligence", "wisdom", "charisma")
+            )
+            if args is None:
+                result, card = {"error": "аргументы — не JSON-объект, повтори вызов"}, None
+            elif name == "cast_spell" and not spell_requested(str(args.get("name", "")), user_text, last_reply):
+                spell_refused = True
+                result, card = (
+                    {
+                        "error": "игрок не называл это заклинание: не колдуй и не атакуй за него, "
+                        "спроси, какое заклинание он применяет"
+                    },
+                    None,
+                )
+            elif name == "player_attack" and (spell_refused or (magic_attack and not spell_cast)):
+                result, card = {"error": "магическая атака — только после cast_spell по заявке игрока"}, None
+            else:
+                result, card = await execute_tool(name, args, character, campaign, session)
+                spell_cast = spell_cast or (name == "cast_spell" and card is not None)
             if card is not None:
                 cards.append(card)
                 yield {"type": "card", "card": card}

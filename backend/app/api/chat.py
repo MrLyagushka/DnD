@@ -12,7 +12,7 @@ from app.api.deps import SessionDep, UserDep, get_active_campaign, get_active_ch
 from app.db.models import Campaign, Character, Message, UsageEvent
 from app.llm.narrator import run_turn
 from app.llm.prompts import INTRO_TEXT
-from app.llm.tools import strip_mechanics
+from app.llm.sanitize import strip_mechanics
 
 router = APIRouter(prefix="/api/game", tags=["chat"])
 

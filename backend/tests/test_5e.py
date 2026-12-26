@@ -104,7 +104,9 @@ async def test_cast_spell_slots_cantrip_and_exhaustion(tmp_path: Path) -> None:
     )
     async with chat_client(tmp_path, llm) as (client, _app):
         await create_5e(client, "mage")
-        response = await client.post("/api/game/turn", json={"text": "кастую"}, headers=AUTH)
+        response = await client.post(
+            "/api/game/turn", json={"text": "кастую волшебную стрелу, щит и огненный снаряд"}, headers=AUTH
+        )
         cards = [e["card"] for e in sse_events(response.text) if e["type"] == "card"]
         spells = [c for c in cards if c["kind"] == "spell"]
         assert len(spells) == 3  # третья ячейка исчерпана — карточки нет
@@ -154,7 +156,9 @@ async def test_warlock_pact_slots_and_short_rest(tmp_path: Path, monkeypatch) ->
         sheet = await create_5e(client, "warlock", spells=["eldritch_blast", "mage_hand", "hex", "witch_bolt"])
         assert sheet["class_name"] == "Колдун"
         assert sheet["spell_slots"] == {"1": {"max": 1, "used": 0}}
-        response = await client.post("/api/game/turn", json={"text": "колдую и отдыхаю"}, headers=AUTH)
+        response = await client.post(
+            "/api/game/turn", json={"text": "колдую сглаз и мистический заряд, отдыхаю"}, headers=AUTH
+        )
         cards = [e["card"] for e in sse_events(response.text) if e["type"] == "card"]
         spells = [c for c in cards if c["kind"] == "spell"]
         assert len(spells) == 3  # после короткого отдыха ячейка договора восстановилась

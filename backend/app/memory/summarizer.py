@@ -10,7 +10,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import Message, SceneSummary
 from app.llm.prompts import ARC_SUMMARY_SYSTEM, SUMMARY_SYSTEM
-from app.llm.tools import cards_summary, strip_mechanics
+from app.llm.sanitize import strip_mechanics
+from app.llm.tools import cards_summary
 
 logger = logging.getLogger(__name__)
 

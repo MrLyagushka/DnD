@@ -5,7 +5,6 @@ chooses which check to call and with what DC, then narrates the result.
 """
 
 import json
-import re
 from dataclasses import asdict
 
 from sqlalchemy import select
@@ -25,6 +24,7 @@ from app.game.rules5e import (
     save_modifier,
     skill_modifier,
 )
+from app.llm.guards import find_item
 
 TOOLS: list[dict] = [
     {
@@ -446,8 +446,11 @@ async def execute_tool(
             if name == "add_item":
                 character.inventory = [*character.inventory, item]
             else:
-                if item not in character.inventory:
-                    return {"error": f"предмета нет в инвентаре: {item}"}, None
+                found = find_item(item, character.inventory)
+                if found is None:
+                    have = ", ".join(character.inventory) or "пусто"
+                    return {"error": f"предмета «{item}» нет или название неоднозначно; в инвентаре: {have}"}, None
+                item = found
                 inventory = list(character.inventory)
                 inventory.remove(item)
                 character.inventory = inventory
@@ -802,43 +805,6 @@ def cards_summary(cards: list[dict]) -> str:
             else:
                 parts.append("длинный отдых: HP и ячейки восстановлены")
     return "; ".join(parts)
-
-
-_MARKER_RE = re.compile(r"\n*\[механика:[^\]]*\]|\*+call_tool\*+|call_tool")
-_MARKER_STARTS = ("[механика:", "*call_tool", "call_tool")
-
-
-def strip_mechanics(text: str) -> str:
-    """Remove internal markers the model leaks into prose: [механика: …] and pseudo tool calls (*call_tool*)."""
-    return _MARKER_RE.sub("", text).strip()
-
-
-class StreamSanitizer:
-    """Фильтрует служебные маркеры из стрима: незавершённый кусок маркера придерживается до следующего чанка."""
-
-    def __init__(self) -> None:
-        self._buf = ""
-
-    def feed(self, text: str) -> str:
-        self._buf = _MARKER_RE.sub("", self._buf + text)
-        cut = len(self._buf)
-        for start in _MARKER_STARTS:
-            i = self._buf.find(start)
-            if i != -1:
-                cut = min(cut, i)
-            for k in range(1, len(start)):
-                if self._buf.endswith(start[:k]):
-                    cut = min(cut, len(self._buf) - k)
-        emit, self._buf = self._buf[:cut], self._buf[cut:]
-        return emit
-
-    def flush(self) -> str:
-        buf, self._buf = self._buf, ""
-        for start in _MARKER_STARTS:
-            i = buf.find(start)
-            if i != -1:
-                buf = buf[:i]
-        return _MARKER_RE.sub("", buf)
 
 
 def tool_call_message(calls: list[dict], text: str) -> dict:

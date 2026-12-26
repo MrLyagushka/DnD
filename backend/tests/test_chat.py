@@ -11,7 +11,7 @@ from fastapi import FastAPI
 
 from app.config import Settings
 from app.llm.prompts import build_system_prompt
-from app.llm.tools import StreamSanitizer
+from app.llm.sanitize import StreamSanitizer
 from app.main import create_app
 from tests.test_auth import BOT_TOKEN, base_fields, make_init_data
 
@@ -157,7 +157,8 @@ async def test_intro_turn_with_tools(tmp_path: Path) -> None:
         second = await client.post("/api/game/turn", json={"text": "Иду к воротам"}, headers=AUTH)
         assert second.status_code == 200
         assert "npc_страж" in llm.calls[2]["messages"][0]["content"]
-        assert "механика" in llm.calls[2]["messages"][-2]["content"]
+        assert "Журнал механики" in llm.calls[2]["messages"][0]["content"]
+        assert "механика" not in llm.calls[2]["messages"][-2]["content"]
 
 
 async def test_second_turn_uses_history_and_env_model(tmp_path: Path) -> None:
@@ -200,7 +201,7 @@ def test_system_prompt_language_and_fairness() -> None:
     assert "ЗАПРЕЩЕНЫ числа бросков" in prompt
     assert "ОБЯЗАТЕЛЬНО вызови roll_check" in prompt
     assert "НЕ предлагай варианты действий" in prompt
-    assert "НИКОГДА не выводи её" in prompt
+    assert "НИКОГДА не выводи его" in prompt
     assert "Что ты будешь делать?" in prompt
     assert "не создаёт меч" in prompt
     assert "Непрерывность — не путай факты" in prompt
@@ -212,8 +213,8 @@ def test_system_prompt_language_and_fairness() -> None:
 def test_stream_sanitizer_holds_partial_markers() -> None:
     san = StreamSanitizer()
     assert san.feed("Страж хмурится. *call_") == "Страж хмурится. "
-    assert san.feed("tool* Он молчит.") == " Он молчит."
-    assert san.flush() == ""
+    assert san.feed("tool* Он молчит.") == ""
+    assert san.flush() == " Он молчит."
 
     san = StreamSanitizer()
     assert san.feed("Дверь скрипит.\n[механика: проверка") == "Дверь скрипит.\n"

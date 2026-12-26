@@ -137,6 +137,17 @@ interface ChatProps {
   onSheetUpdate: (sheet: CharacterSheet) => void
 }
 
+// iOS: возвращаем обычный режим звука после записи, иначе телефон остаётся «в звонке»
+function setAudioSession(type: 'play-and-record' | 'playback') {
+  const session = (navigator as Navigator & { audioSession?: { type: string } }).audioSession
+  if (session) session.type = type
+}
+
+function releaseMic(stream: MediaStream | null) {
+  stream?.getTracks().forEach((t) => t.stop())
+  setAudioSession('playback')
+}
+
 function Chat({ sheet, onSheetUpdate }: ChatProps) {
   const [messages, setMessages] = useState<ChatMessage[]>([])
   const [loaded, setLoaded] = useState(false)
@@ -211,13 +222,14 @@ function Chat({ sheet, onSheetUpdate }: ChatProps) {
   const startRecording = async () => {
     if (busy || recording || sttBusy) return
     try {
-      // Поток живёт до конца сессии: разрешение на микрофон спрашивается один раз
-      if (!micStreamRef.current || micStreamRef.current.getTracks().every((t) => t.readyState === 'ended')) {
-        micStreamRef.current = await navigator.mediaDevices.getUserMedia({
-          audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-        })
-      }
-      const stream = micStreamRef.current
+      stopAudio()
+      setAudioSession('play-and-record')
+      // Обработка «как в звонке» выключена: она переводит телефон в режим разговора.
+      // Поток закрывается сразу после записи; разрешение запоминает сам WebView.
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+      })
+      micStreamRef.current = stream
       const options: MediaRecorderOptions = { audioBitsPerSecond: 128_000 }
       if (MediaRecorder.isTypeSupported('audio/webm;codecs=opus')) options.mimeType = 'audio/webm;codecs=opus'
       const rec = new MediaRecorder(stream, options)
@@ -227,6 +239,7 @@ function Chat({ sheet, onSheetUpdate }: ChatProps) {
         if (e.data.size) chunksRef.current.push(e.data)
       }
       rec.onstop = async () => {
+        releaseMic(stream)
         if (recTimerRef.current !== null) {
           clearTimeout(recTimerRef.current)
           recTimerRef.current = null
@@ -255,6 +268,7 @@ function Chat({ sheet, onSheetUpdate }: ChatProps) {
       setRecording(true)
       recTimerRef.current = window.setTimeout(() => stopRecording(), 60_000)
     } catch {
+      releaseMic(micStreamRef.current)
       setError('Микрофон недоступен — разреши доступ к микрофону')
     }
   }
@@ -277,7 +291,7 @@ function Chat({ sheet, onSheetUpdate }: ChatProps) {
       .catch(() => {})
     return () => {
       stopAudio()
-      micStreamRef.current?.getTracks().forEach((t) => t.stop())
+      releaseMic(micStreamRef.current)
     }
   }, [stopAudio])
 
