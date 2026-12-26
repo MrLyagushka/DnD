@@ -123,21 +123,24 @@ function App() {
               className={`tab ${tab === 'chat' ? 'tab-active' : ''}`}
               onClick={() => setTab('chat')}
             >
-              🕯️ Чат
+              <span>🕯️</span>
+              <span>Чат</span>
             </button>
             <button
               type="button"
               className={`tab ${tab === 'sheet' ? 'tab-active' : ''}`}
               onClick={() => setTab('sheet')}
             >
-              📜 Лист
+              <span>📜</span>
+              <span>Лист</span>
             </button>
             <button
               type="button"
               className={`tab ${tab === 'slots' ? 'tab-active' : ''}`}
               onClick={() => setTab('slots')}
             >
-              🎮 Игры
+              <span>🎮</span>
+              <span>Игры</span>
             </button>
             <button
               type="button"

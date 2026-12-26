@@ -305,6 +305,11 @@ textarea.input {
 
 .tab {
   flex: 1;
+  /* значок над подписью у всех вкладок */
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
   padding: 10px;
   border: 2px solid var(--accent);
   border-radius: var(--radius);
