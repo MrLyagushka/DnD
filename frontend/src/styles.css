@@ -887,3 +887,17 @@ button {
   -webkit-user-select: none;
   user-select: none;
 }
+
+/* история и строка ввода — по одним краям */
+.chat-log {
+  padding: 4px 0;
+}
+
+.chat-msg-assistant {
+  align-self: stretch;
+  max-width: 100%;
+}
+
+textarea.chat-input {
+  resize: none;
+}
