@@ -402,12 +402,20 @@ textarea.input {
 .chat-input-row {
   display: flex;
   gap: 8px;
-  align-items: flex-end;
+  align-items: stretch;
 }
 
 .chat-input {
   flex: 1;
+  min-width: 0;
   resize: none;
+}
+
+/* поле и кнопки одной высоты */
+.chat-input-row .btn {
+  flex: 0 0 52px;
+  padding: 0;
+  margin: 0;
 }
 
 .chat-send {
