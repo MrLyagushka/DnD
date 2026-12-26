@@ -9,7 +9,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 
-from app.api.deps import SessionDep, UserDep, get_active_campaign, get_active_character
+from app.api.deps import SessionDep, UserDep, get_active_campaign, get_active_character, get_user_settings
 from app.db.models import Campaign, Character, Message, UsageEvent
 from app.llm.narrator import run_turn
 from app.llm.prompts import INTRO_TEXT
@@ -35,6 +35,10 @@ async def turn(body: TurnRequest, request: Request, user: UserDep, session: Sess
     if character is None:
         raise HTTPException(status_code=404, detail="персонаж не создан")
     campaign = await get_active_campaign(user, session)
+    if campaign.dead:
+        raise HTTPException(status_code=409, detail="мир погиб: писать больше нельзя")
+    if campaign.hardcore and character.hp <= 0:
+        raise HTTPException(status_code=409, detail="твой герой погиб")
     text = body.text.strip()
     has_history = (
         await session.execute(select(Message.id).where(Message.campaign_id == campaign.id).limit(1))
@@ -44,6 +48,7 @@ async def turn(body: TurnRequest, request: Request, user: UserDep, session: Sess
             raise HTTPException(status_code=422, detail="пустой ход")
         text = INTRO_TEXT
     model = settings.narrator_model
+    narrator_voice = (await get_user_settings(user, session)).tts_voice or settings.tts_model
     session.add(UsageEvent(user_id=user.id, kind="turn", amount=1))
     await session.commit()
     character_id, campaign_id = character.id, campaign.id
@@ -60,9 +65,21 @@ async def turn(body: TurnRequest, request: Request, user: UserDep, session: Sess
             async with sessionmaker() as stream_session:
                 stream_character = await stream_session.get(Character, character_id)
                 stream_campaign = await stream_session.get(Campaign, campaign_id)
+                # пока ждали, ход другого игрока мог закончить мир
+                if stream_campaign.dead or (stream_campaign.hardcore and stream_character.hp <= 0):
+                    over = {"type": "error", "detail": "герой погиб: писать больше нельзя"}
+                    yield f"data: {json.dumps(over, ensure_ascii=False)}\n\n"
+                    return
                 try:
                     async for event in run_turn(
-                        stream_session, stream_campaign, stream_character, text, llm, model, settings.economy_model
+                        stream_session,
+                        stream_campaign,
+                        stream_character,
+                        text,
+                        llm,
+                        model,
+                        settings.economy_model,
+                        narrator_voice,
                     ):
                         yield f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
                 except Exception as exc:
@@ -95,6 +112,7 @@ async def history(user: UserDep, session: SessionDep) -> dict:
                 "author": m.author,
                 "content": strip_mechanics(m.content),
                 "cards": m.cards,
+                "speakers": list(dict.fromkeys(part["speaker"] for part in m.speech or [])),
                 "created_at": m.created_at.isoformat(),
             }
             for m in rows

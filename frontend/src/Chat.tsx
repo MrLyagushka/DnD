@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, apiBlob, apiForm, apiStream } from './api'
+import { cardHaptic, haptic } from './haptics'
 import type { CharacterSheet, ChatMessage, GameCard, HistoryResponse, VoiceStatus } from './types'
 
 function CardView({ card }: { card: GameCard }) {
@@ -79,6 +80,20 @@ function CardView({ card }: { card: GameCard }) {
   if (card.kind === 'combat_end') {
     return <div className="game-card">🏁 Бой окончен{card.reason ? ` — ${card.reason}` : ''}</div>
   }
+  if (card.kind === 'gm_fix') {
+    return (
+      <div className="game-card">
+        🛠 Мастер исправил ошибку: {card.reason}. {card.changes}
+      </div>
+    )
+  }
+  if (card.kind === 'death' && card.hardcore) {
+    return (
+      <div className="game-card status-error">
+        💀 {card.actor} погиб навсегда{card.world_over ? '. Мир окончен' : ''}
+      </div>
+    )
+  }
   if (card.kind === 'death') {
     return (
       <div className="game-card">
@@ -129,7 +144,22 @@ function CardView({ card }: { card: GameCard }) {
       </div>
     )
   }
-  return <div className="game-card game-card-fact">📜 {card.fact}</div>
+  if (card.kind === 'loot') {
+    return <div className="game-card">💰 Добыча: {[card.coins, ...card.items].filter(Boolean).join(', ') || 'пусто'}</div>
+  }
+  if (card.kind === 'spend') {
+    return (
+      <div className="game-card">
+        🪙 Потрачено: {card.coins}
+        {card.reason ? ` — ${card.reason}` : ''}
+      </div>
+    )
+  }
+  return (
+    <div className="game-card game-card-fact">
+      {card.status === 'done' ? '✅' : card.status ? '🎯' : '📜'} {card.fact}
+    </div>
+  )
 }
 
 interface ChatProps {
@@ -156,6 +186,7 @@ function Chat({ sheet, onSheetUpdate }: ChatProps) {
   const [streamText, setStreamText] = useState('')
   const [liveCards, setLiveCards] = useState<GameCard[]>([])
   const [error, setError] = useState('')
+  const locked = sheet?.dead || sheet?.fallen // хардкор: писать больше нельзя
   const logRef = useRef<HTMLDivElement>(null)
   const stickRef = useRef(true)
   const jumpingRef = useRef(false)
@@ -169,12 +200,17 @@ function Chat({ sheet, onSheetUpdate }: ChatProps) {
   const [playingId, setPlayingId] = useState<number | null>(null)
   const audioRef = useRef<HTMLAudioElement | null>(null)
   const playingRef = useRef<number | null>(null)
+  const ticketRef = useRef(0) // номер актуального запроса озвучки: устаревшие не играют
+  const [pending, setPending] = useState('') // отправленное, но ещё не пришедшее из истории
+  const lastIdRef = useRef(0)
+  const autoVoicedRef = useRef(0)
   const recorderRef = useRef<MediaRecorder | null>(null)
   const chunksRef = useRef<Blob[]>([])
   const micStreamRef = useRef<MediaStream | null>(null)
   const recTimerRef = useRef<number | null>(null)
 
   const stopAudio = useCallback(() => {
+    ticketRef.current += 1
     audioRef.current?.pause()
     audioRef.current = null
     playingRef.current = null
@@ -188,27 +224,41 @@ function Chat({ sheet, onSheetUpdate }: ChatProps) {
         return
       }
       stopAudio()
+      // занимаем плеер сразу, ещё на время загрузки: второй тап или выключение её отменят
+      const ticket = ticketRef.current
+      playingRef.current = id
+      setPlayingId(id)
       try {
-        const blob = await apiBlob('/api/voice/tts', { text })
+        const blob = await apiBlob('/api/voice/tts', { text, message_id: id })
+        if (ticket !== ticketRef.current) return
         const url = URL.createObjectURL(blob)
         const audio = new Audio(url)
         // Темп — на плеере: синтез всегда на 1.0 (Yandex ломает речь при ускорении)
         const speed = Number(localStorage.getItem('dnd-tts-speed'))
         if (speed >= 0.5 && speed <= 2) audio.playbackRate = speed
         audioRef.current = audio
-        playingRef.current = id
-        setPlayingId(id)
         audio.onended = () => {
           URL.revokeObjectURL(url)
-          if (playingRef.current === id) stopAudio()
+          if (ticket === ticketRef.current) stopAudio()
         }
         await audio.play()
       } catch (err) {
+        if (ticket !== ticketRef.current) return
         stopAudio()
         setError(err instanceof Error ? err.message : 'Не удалось озвучить')
       }
     },
     [stopAudio],
+  )
+
+  // автоозвучка: каждое сообщение один раз; повторный playMessage остановил бы играющее
+  const autoPlay = useCallback(
+    (id: number, text: string) => {
+      if (autoVoicedRef.current === id || playingRef.current === id) return
+      autoVoicedRef.current = id
+      void playMessage(id, text)
+    },
+    [playMessage],
   )
 
   const toggleAutoVoice = () => {
@@ -321,7 +371,7 @@ function Chat({ sheet, onSheetUpdate }: ChatProps) {
 
   useEffect(() => {
     if (stickRef.current) scrollToEnd()
-  }, [messages, streamText, liveCards, scrollToEnd])
+  }, [messages, pending, streamText, liveCards, scrollToEnd])
 
   const send = useCallback(
     async (text: string) => {
@@ -330,6 +380,10 @@ function Chat({ sheet, onSheetUpdate }: ChatProps) {
       setError('')
       setStreamText('')
       setLiveCards([])
+      setPending(text)
+      const beforeId = lastIdRef.current
+      const isSaved = (history: HistoryResponse) =>
+        history.messages.some((m) => m.role === 'user' && m.id > beforeId && m.content === text)
       stickRef.current = true
       setPinned(true)
       scrollToEnd()
@@ -337,18 +391,32 @@ function Chat({ sheet, onSheetUpdate }: ChatProps) {
       try {
         await apiStream('/api/game/turn', { text }, (event) => {
           if (event.type === 'delta') setStreamText((t) => t + event.text)
-          else if (event.type === 'card') setLiveCards((c) => [...c, event.card])
-          else if (event.type === 'done') onSheetUpdate(event.character)
+          else if (event.type === 'card') {
+            cardHaptic(event.card)
+            setLiveCards((c) => [...c, event.card])
+          } else if (event.type === 'done') {
+            // в группе смерти-карточки нет: герой просто падает с 0 HP
+            if (event.character.hp <= 0 && sheet.hp > 0) haptic('death')
+            onSheetUpdate(event.character)
+          }
           else if (event.type === 'error') streamError = event.detail
         })
         const history = await api<HistoryResponse>('/api/game/history')
         setMessages(history.messages)
-        if (streamError) setError(streamError)
+        setPending('')
+        if (streamError) {
+          setError(streamError)
+          if (!isSaved(history)) setInput((v) => v || text) // сервер не принял ход — вернуть текст
+        }
         const last = [...history.messages].reverse().find((m) => m.role === 'assistant')
-        if (!streamError && autoVoiceRef.current && last) void playMessage(last.id, last.content)
+        if (!streamError && autoVoiceRef.current && last) autoPlay(last.id, last.content)
       } catch (err) {
         setError(err instanceof Error ? err.message : 'Не удалось связаться с рассказчиком')
+        const history = await api<HistoryResponse>('/api/game/history').catch(() => null)
+        if (history) setMessages(history.messages)
+        if (!history || !isSaved(history)) setInput((v) => v || text)
       } finally {
+        setPending('')
         setBusy(false)
         setStreamText('')
         setLiveCards([])
@@ -357,11 +425,12 @@ function Chat({ sheet, onSheetUpdate }: ChatProps) {
           .catch(() => {})
       }
     },
-    [onSheetUpdate, playMessage, scrollToEnd, sheet],
+    [onSheetUpdate, autoPlay, scrollToEnd, sheet],
   )
 
   // чужие ходы: раз в 4 с проверяем, появилось ли новое сообщение
   const lastId = messages.length ? messages[messages.length - 1].id : 0
+  lastIdRef.current = lastId
   useEffect(() => {
     if (!sheet || !loaded || busy) return
     const timer = window.setInterval(() => {
@@ -371,12 +440,15 @@ function Chat({ sheet, onSheetUpdate }: ChatProps) {
           if (id === lastId) return
           const history = await api<HistoryResponse>('/api/game/history')
           setMessages(history.messages)
+          // ответ на чужой ход озвучиваем так же, как на свой
+          const reply = [...history.messages].reverse().find((m) => m.role === 'assistant')
+          if (reply && reply.id > lastId && autoVoiceRef.current) autoPlay(reply.id, reply.content)
           onSheetUpdate(await api<CharacterSheet>('/api/character'))
         })
         .catch(() => {})
     }, 4000)
     return () => window.clearInterval(timer)
-  }, [sheet, loaded, busy, lastId, onSheetUpdate])
+  }, [sheet, loaded, busy, lastId, onSheetUpdate, autoPlay])
 
   useEffect(() => {
     if (!sheet) {
@@ -399,7 +471,7 @@ function Chat({ sheet, onSheetUpdate }: ChatProps) {
 
   const submit = () => {
     const text = input.trim()
-    if (!text || busy || !sheet) return
+    if (!text || busy || !sheet || locked) return
     setInput('')
     void send(text)
   }
@@ -442,6 +514,11 @@ function Chat({ sheet, onSheetUpdate }: ChatProps) {
             )}
           </div>
         ))}
+        {pending && (
+          <div className="chat-msg chat-msg-user">
+            <p className="chat-text">{pending}</p>
+          </div>
+        )}
         {busy && (streamText || liveCards.length > 0) && (
           <div className="chat-msg chat-msg-assistant">
             {liveCards.map((card, i) => (
@@ -461,13 +538,21 @@ function Chat({ sheet, onSheetUpdate }: ChatProps) {
 
       {error && <p className="status status-error">{error}</p>}
 
+      {locked && (
+        <p className="status status-error">
+          {sheet?.dead
+            ? '💀 Этот мир погиб. История доступна только для чтения, удалить его можно во вкладке «Игры».'
+            : '💀 Твой герой погиб. Можно только следить за отрядом.'}
+        </p>
+      )}
+
       <div className="chat-input-row">
         <textarea
           className="input chat-input"
           rows={2}
-          placeholder={sheet ? 'Что ты делаешь?' : 'Сначала создай игру'}
+          placeholder={locked ? 'Писать больше нельзя' : sheet ? 'Что ты делаешь?' : 'Сначала создай игру'}
           value={input}
-          disabled={busy || !sheet}
+          disabled={busy || !sheet || locked}
           onChange={(e) => setInput(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === 'Enter' && !e.shiftKey) {
@@ -479,14 +564,14 @@ function Chat({ sheet, onSheetUpdate }: ChatProps) {
         <button
           type="button"
           className={`btn mic-btn${recording ? ' mic-recording' : ''}`}
-          disabled={busy || sttBusy || !sheet || !voiceStatus?.stt_configured}
+          disabled={busy || sttBusy || !sheet || locked || !voiceStatus?.stt_configured}
           onClick={toggleRecording}
           onContextMenu={(e) => e.preventDefault()}
           title="Тап — запись, тап — стоп"
         >
           {sttBusy ? '…' : recording ? '🔴' : '🎤'}
         </button>
-        <button className="btn chat-send" type="button" disabled={busy || !sheet || !input.trim()} onClick={submit}>
+        <button className="btn chat-send" type="button" disabled={busy || !sheet || locked || !input.trim()} onClick={submit}>
           ➤
         </button>
       </div>

@@ -147,8 +147,8 @@ async def test_enemy_attack_death_rolls_back_to_snapshot(tmp_path: Path, monkeyp
         second = await client.post("/api/game/turn", json={"text": "Жду"}, headers=AUTH)
         events = sse_events(second.text)
         cards = [e["card"] for e in events if e["type"] == "card"]
-        assert [c["kind"] for c in cards] == ["death"]
-        assert cards[0]["hp"] == 9 and cards[0]["actor"] == "Гоблин"
+        assert [c["kind"] for c in cards] == ["enemy_attack", "death"]
+        assert cards[1]["hp"] == 9 and cards[0]["actor"] == "Гоблин"
         assert events[-1]["character"]["hp"] == 9
         tool_messages = [m for m in llm.calls[3]["messages"] if m["role"] == "tool"]
         assert "player_dead" in tool_messages[0]["content"] and "штраф" in tool_messages[0]["content"]

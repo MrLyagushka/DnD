@@ -80,7 +80,7 @@ function Slots({ onOpen }: Props) {
         {data?.slots.map((slot) => (
           <div key={slot.id} className={`slot-item${slot.active ? ' slot-active' : ''}`}>
             <div className="slot-info">
-              <strong>{slot.name}</strong>
+              <strong>{slot.dead ? '💀 ' : ''}{slot.name}{slot.dead ? ' (мир погиб)' : slot.hardcore ? ' (хардкор)' : ''}</strong>
               <span className="slot-meta">
                 {slot.character
                   ? `${slot.character.archetype_name} · уровень ${slot.character.level} · HP ${slot.character.hp}/${slot.character.max_hp}`

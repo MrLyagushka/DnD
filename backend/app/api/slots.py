@@ -1,13 +1,27 @@
 """Game slots API: list, create, switch and delete a user's campaigns."""
 
-from fastapi import APIRouter, HTTPException
+import asyncio
+
+from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import and_, or_, delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import SessionDep, UserDep, get_active_campaign, get_user_settings, set_active_campaign
-from app.db.models import Campaign, CampaignMember, Character, Character5e, Combat, Message, SceneSummary, User, WorldFact
-from app.game.party import is_member
+from app.db.models import (
+    Campaign,
+    CampaignMember,
+    Character,
+    Character5e,
+    Combat,
+    Message,
+    Npc,
+    NpcVoice,
+    SceneSummary,
+    User,
+    WorldFact,
+)
+from app.game.party import is_member, leave_party
 from app.game.rules import ARCHETYPES
 
 router = APIRouter(prefix="/api/slots", tags=["slots"])
@@ -40,6 +54,8 @@ async def _slot_info(campaign: Campaign, user_id: int, active_id: int | None, se
         "id": campaign.id,
         "owner": campaign.user_id == user_id,
         "name": campaign.name,
+        "hardcore": bool(campaign.hardcore),
+        "dead": bool(campaign.dead),
         "active": campaign.id == active_id,
         "character": (
             {
@@ -93,13 +109,13 @@ async def select_slot(campaign_id: int, user: UserDep, session: SessionDep) -> d
 
 
 @router.delete("/{campaign_id}")
-async def delete_slot(campaign_id: int, user: UserDep, session: SessionDep) -> dict:
+async def delete_slot(campaign_id: int, request: Request, user: UserDep, session: SessionDep) -> dict:
     campaign = await session.get(Campaign, campaign_id)
     if campaign is not None and campaign.user_id != user.id and await is_member(session, user.id, campaign):
-        # гость выходит; персонаж остаётся и вернётся при повторном входе
-        await session.execute(delete(CampaignMember).where(
-            CampaignMember.campaign_id == campaign_id, CampaignMember.user_id == user.id))
-        await session.commit()
+        # гость выходит; персонаж остаётся и вернётся при повторном входе.
+        # Замок хода: нельзя менять партию и бой, пока рассказчик отвечает.
+        async with request.app.state.turn_locks.setdefault(campaign_id, asyncio.Lock()):
+            await leave_party(session, user.id, campaign)
         active = await get_active_campaign(user, session)
         return {"ok": True, "active_campaign_id": active.id if active else None}
     campaign = await _owned_campaign(user, session, campaign_id)
@@ -108,7 +124,7 @@ async def delete_slot(campaign_id: int, user: UserDep, session: SessionDep) -> d
             Character5e.character_id.in_(select(Character.id).where(Character.campaign_id == campaign_id))
         )
     )
-    for model in (Combat, WorldFact, SceneSummary, Message, Character, CampaignMember):
+    for model in (Combat, WorldFact, SceneSummary, Message, Character, CampaignMember, Npc, NpcVoice):
         await session.execute(delete(model).where(model.campaign_id == campaign_id))
     await session.delete(campaign)
     row = await get_user_settings(user, session)

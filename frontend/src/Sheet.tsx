@@ -52,33 +52,56 @@ function Sheet({ sheet, abilityNames, difficultyNames, onSheetUpdate }: Props) {
         {is5e && sheet.race_traits && sheet.race_traits.length > 0 && (
           <p className="sheet-hint">🧬 {sheet.race_traits.join(' · ')}</p>
         )}
-        <p className="hp-line">❤️ {sheet.hp} / {sheet.max_hp}</p>
-        <div className="stat-grid">
-          {Object.entries(sheet.stats).map(([key, score]) => (
-            <div key={key} className="stat-cell">
-              <span className="stat-name">{abilityNames[key] ?? key}</span>
-              <span className="stat-score">{score}</span>
-              <span className="stat-mod">{formatModifier(sheet.modifiers[key] ?? 0)}</span>
-            </div>
-          ))}
-        </div>
+        <p className="hp-line">
+          {sheet.fallen ? '💀' : '❤️'} {sheet.hp} / {sheet.max_hp}
+          {sheet.ac !== undefined ? ` · 🛡 КД ${sheet.ac}` : ''}
+          {sheet.hardcore ? ' · хардкор' : ''}
+        </p>
+        {is5e && sheet.saves && sheet.skills ? (
+          <ul className="ability-list">
+            {Object.entries(sheet.stats).map(([key, score]) => (
+              <li key={key} className="ability">
+                <div className="ability-score">
+                  <b>{formatModifier(sheet.modifiers[key] ?? 0)}</b>
+                  <span>{score}</span>
+                </div>
+                <div className="ability-body">
+                  <b>{abilityNames[key] ?? key}</b>
+                  <ul>
+                    <li className={sheet.saves_proficient?.includes(key) ? 'skill-proficient' : ''}>
+                      <span>{sheet.saves_proficient?.includes(key) ? '● ' : '○ '}Спасбросок</span>
+                      <span>{formatModifier(sheet.saves?.[key] ?? 0)}</span>
+                    </li>
+                    {sheet.skills
+                      ?.filter((s) => s.ability === key)
+                      .map((s) => (
+                        <li key={s.key} className={s.proficient ? 'skill-proficient' : ''}>
+                          <span>{s.proficient ? '● ' : '○ '}{s.name}</span>
+                          <span>{formatModifier(s.bonus)}</span>
+                        </li>
+                      ))}
+                  </ul>
+                </div>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <div className="stat-grid">
+            {Object.entries(sheet.stats).map(([key, score]) => (
+              <div key={key} className="stat-cell">
+                <span className="stat-name">{abilityNames[key] ?? key}</span>
+                <span className="stat-score">{score}</span>
+                <span className="stat-mod">{formatModifier(sheet.modifiers[key] ?? 0)}</span>
+              </div>
+            ))}
+          </div>
+        )}
         {sheet.backstory && <p className="backstory">{sheet.backstory}</p>}
       </section>
 
       {is5e && sheet.skills && (
         <section className="card">
-          <h2 className="card-title">Навыки 5e</h2>
-          <ul className="skill-list">
-            {sheet.skills.map((s) => (
-              <li key={s.key} className={s.proficient ? 'skill-proficient' : ''}>
-                {s.proficient ? '✓ ' : ''}{s.name} <span className="sheet-hint">({s.ability_name})</span>
-              </li>
-            ))}
-          </ul>
-          <p className="sheet-meta">
-            Спасброски с владением:{' '}
-            {(sheet.saves_proficient ?? []).map((k) => abilityNames[k] ?? k).join(', ')}
-          </p>
+          <h2 className="card-title">Класс и магия</h2>
           {sheet.hit_dice && (
             <p className="sheet-meta">
               🎲 Кости хитов: d{sheet.hit_dice.die}, осталось {sheet.hit_dice.total - sheet.hit_dice.spent}/{sheet.hit_dice.total}

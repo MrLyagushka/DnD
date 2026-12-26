@@ -2,13 +2,15 @@ import { useCallback, useEffect, useState } from 'react'
 import { ApiError, api } from './api'
 import Chat from './Chat'
 import CreateCharacter from './CreateCharacter'
+import Npcs from './Npcs'
+import Quests from './Quests'
 import Settings from './Settings'
 import Sheet from './Sheet'
 import Slots from './Slots'
 import type { CharacterSheet, Rules, SlotsResponse } from './types'
 
 type Screen = 'loading' | 'outside' | 'create' | 'slots' | 'game' | 'error'
-type Tab = 'chat' | 'sheet' | 'slots' | 'settings'
+type Tab = 'chat' | 'sheet' | 'quests' | 'slots' | 'settings'
 
 function App() {
   const tg = window.Telegram?.WebApp
@@ -142,6 +144,14 @@ function App() {
             </button>
             <button
               type="button"
+              className={`tab ${tab === 'quests' ? 'tab-active' : ''}`}
+              onClick={() => setTab('quests')}
+            >
+              <span>🎯</span>
+              <span>Цели</span>
+            </button>
+            <button
+              type="button"
               className={`tab ${tab === 'slots' ? 'tab-active' : ''}`}
               onClick={() => setTab('slots')}
             >
@@ -170,12 +180,15 @@ function App() {
             {tab === 'sheet' && (
               <div className="sheet-scroll">
                 {sheet ? (
-                  <Sheet
-                    sheet={sheet}
-                    abilityNames={rules?.abilities ?? {}}
-                    difficultyNames={rules?.difficulties ?? {}}
-                    onSheetUpdate={setSheet}
-                  />
+                  <>
+                    <Sheet
+                      sheet={sheet}
+                      abilityNames={rules?.abilities ?? {}}
+                      difficultyNames={rules?.difficulties ?? {}}
+                      onSheetUpdate={setSheet}
+                    />
+                    <Npcs sheet={sheet} abilityNames={rules?.abilities ?? {}} />
+                  </>
                 ) : (
                   <section className="card">
                     <h2 className="card-title">📜 Лист персонажа</h2>
@@ -185,6 +198,11 @@ function App() {
                     </button>
                   </section>
                 )}
+              </div>
+            )}
+            {tab === 'quests' && (
+              <div className="sheet-scroll">
+                <Quests sheet={sheet} />
               </div>
             )}
             {tab === 'slots' && (

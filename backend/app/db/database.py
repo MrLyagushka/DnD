@@ -87,11 +87,25 @@ def _add_party_columns(sync_conn) -> None:
                 sync_conn.execute(text("CREATE INDEX ix_characters_campaign_id ON characters (campaign_id)"))
 
 
+def _add_feature_columns(sync_conn) -> None:
+    """Статус целей и реплики NPC для баз, созданных раньше."""
+    insp = inspect(sync_conn)
+    tables = insp.get_table_names()
+    wanted = {"world_facts": "status VARCHAR(10) NOT NULL DEFAULT 'active'", "messages": "speech JSON"}
+    for table, column in [*wanted.items(), *(("campaigns", c) for c in _HARDCORE_COLUMNS)]:
+        if table in tables and column.split()[0] not in {c["name"] for c in inspect(sync_conn).get_columns(table)}:
+            sync_conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {column}"))
+
+
+_HARDCORE_COLUMNS = ("hardcore BOOLEAN NOT NULL DEFAULT 0", "dead BOOLEAN NOT NULL DEFAULT 0")
+
+
 async def init_db(engine: AsyncEngine) -> None:
     """Create missing tables; migrate the legacy single-game schema once if detected."""
     async with engine.begin() as conn:
         await conn.run_sync(_rename_legacy)
         await conn.run_sync(_add_campaign_columns)
         await conn.run_sync(_add_party_columns)
+        await conn.run_sync(_add_feature_columns)
         await conn.run_sync(Base.metadata.create_all)
         await conn.run_sync(_copy_legacy)

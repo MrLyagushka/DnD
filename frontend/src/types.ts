@@ -11,8 +11,29 @@ export interface Archetype {
 export interface SkillInfo {
   key: string
   name: string
+  ability: string
   ability_name: string
   proficient: boolean
+  bonus: number
+}
+
+export interface Npc {
+  name: string
+  role: string
+  attitude: string
+  hp: number
+  max_hp: number
+  ac: number
+  stats: Record<string, number>
+  inventory: string[]
+}
+
+export interface Quest {
+  key: string
+  kind: 'campaign' | 'stage' | 'quest'
+  title: string
+  fact: string
+  status: 'active' | 'progress' | 'done'
 }
 
 export interface ClassInfo {
@@ -95,6 +116,11 @@ export interface CharacterSheet {
   casting_ability?: string | null
   skills?: SkillInfo[]
   saves_proficient?: string[]
+  saves?: Record<string, number>
+  ac?: number
+  hardcore?: boolean
+  dead?: boolean
+  fallen?: boolean
   spell_slots?: Record<string, { max: number; used: number }>
   hit_dice?: { die: number; total: number; spent: number }
   pending_asi?: number
@@ -142,7 +168,9 @@ export type GameCard =
   | ({ kind: 'damage'; reason: string } & DiceResult)
   | { kind: 'hp'; hp: number; max_hp: number; delta: number; reason: string }
   | { kind: 'item'; action: 'add' | 'remove'; item: string }
-  | { kind: 'fact'; key: string; fact: string }
+  | { kind: 'fact'; key: string; fact: string; status?: 'active' | 'progress' | 'done' }
+  | { kind: 'loot'; coins: string; items: string[] }
+  | { kind: 'spend'; coins: string; reason: string }
   | { kind: 'combat_start'; enemies: CombatEnemy[]; order: string[]; reason: string }
   | {
       kind: 'attack'
@@ -164,6 +192,7 @@ export type GameCard =
   | {
       kind: 'enemy_attack'
       actor: string
+      attack_name?: string
       kept: number
       modifier: number
       total: number
@@ -174,7 +203,8 @@ export type GameCard =
       max_hp: number
     }
   | { kind: 'combat_end'; reason: string }
-  | { kind: 'death'; actor: string; hp: number; max_hp: number }
+  | { kind: 'death'; actor: string; hp: number; max_hp: number; hardcore?: boolean; world_over?: boolean }
+  | { kind: 'gm_fix'; reason: string; changes: string }
   | {
       kind: 'xp'
       amount: number
@@ -198,6 +228,7 @@ export interface ChatMessage {
   role: 'user' | 'assistant'
   content: string
   cards: GameCard[]
+  speakers?: string[]
   created_at: string
 }
 
@@ -215,6 +246,8 @@ export interface SlotCharacter {
 
 export interface SlotInfo {
   owner: boolean
+  hardcore: boolean
+  dead: boolean
   id: number
   name: string
   active: boolean
@@ -272,5 +305,5 @@ export interface UsageStats {
 export type SseEvent =
   | { type: 'delta'; text: string }
   | { type: 'card'; card: GameCard }
-  | { type: 'done'; message_id: number; character: CharacterSheet }
+  | { type: 'done'; message_id: number; speakers: string[]; character: CharacterSheet }
   | { type: 'error'; detail: string }

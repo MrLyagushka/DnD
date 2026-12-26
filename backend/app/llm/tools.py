@@ -11,7 +11,16 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import Campaign, Character, Character5e, Combat, WorldFact
-from app.game.combat import award_xp, player_defense, restore_character, snapshot_character, validate_enemies
+from app.game import npcs, quests, srd
+from app.game.combat import (
+    armor_class,
+    award_xp,
+    player_defense,
+    roll_attack_damage,
+    roll_strike_damage,
+    snapshot_character,
+    validate_enemies,
+)
 from app.game.dice import DiceError, roll_check, roll_dice
 from app.game.rules import ABILITIES, DC_SHIFT, ability_modifier
 from app.game.rules5e import (
@@ -134,6 +143,11 @@ TOOLS: list[dict] = [
                         "items": {
                             "type": "object",
                             "properties": {
+                                "monster": {
+                                    "type": "string",
+                                    "description": "Название из бестиария SRD (Гоблин, Волк…): "
+                                    "HP, КД и атаки код возьмёт из статблока",
+                                },
                                 "name": {"type": "string", "maxLength": 40},
                                 "hp": {"type": "integer", "minimum": 1, "maximum": 200},
                                 "damage": {"type": "string", "description": "Нотация урона врага, например 1d6+1"},
@@ -150,7 +164,7 @@ TOOLS: list[dict] = [
                                     "description": "Бонус атаки врага, обычно 2–5",
                                 },
                             },
-                            "required": ["name", "hp", "damage"],
+                            "required": [],
                         },
                     },
                     "reason": {"type": "string", "description": "Из-за чего схватка, кратко"},
@@ -229,8 +243,111 @@ TOOLS: list[dict] = [
                 "properties": {
                     "key": {"type": "string", "maxLength": 64},
                     "fact": {"type": "string", "maxLength": 500},
+                    "status": {
+                        "type": "string",
+                        "enum": list(quests.STATUSES),
+                        "description": "Только для целей и квестов: active — получена, progress — есть "
+                        "продвижение, done — выполнена",
+                    },
                 },
                 "required": ["key", "fact"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "set_npc",
+            "description": "Лист NPC: завести или изменить. Вызывай, когда появляется новый именованный NPC, "
+            "меняется его отношение, здоровье или вещи. Числа статблока ставит код.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string", "maxLength": 40},
+                    "template": {
+                        "type": "string",
+                        "description": "Статблок: Обыватель, Стражник, Бандит, Маг, Дворянин, Гоблин…",
+                    },
+                    "role": {"type": "string", "description": "Кто это"},
+                    "attitude": {"type": "string", "description": "Отношение к героям"},
+                    "notes": {"type": "string", "description": "Тайные заметки мастера"},
+                    "hp_delta": {"type": "integer", "description": "Урон (минус) или лечение вне боя"},
+                    "add_item": {"type": "string"},
+                    "remove_item": {"type": "string"},
+                },
+                "required": ["name"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "gm_override",
+            "description": "Исправить ошибку игры по просьбе игрока (несправедливая смерть, неверный урон, "
+            "зависший бой). Сначала сверься с журналом механики: меняй только то, что действительно было "
+            "ошибкой. Это не чит: желания игрока получить больше — не повод.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "reason": {"type": "string", "description": "Что пошло не так"},
+                    "hp": {"type": "integer", "minimum": 1, "description": "Правильное HP героя"},
+                    "enemy": {"type": "string"},
+                    "enemy_hp": {"type": "integer", "minimum": 0},
+                    "end_combat": {"type": "boolean"},
+                },
+                "required": ["reason"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "lookup_monster",
+            "description": "Статблок монстра из бестиария SRD: HP, КД, атаки, особенности, XP. Вызови, "
+            "когда монстр появляется в сцене и нужны его способности. Для боя можно сразу "
+            "start_combat с полем monster.",
+            "parameters": {
+                "type": "object",
+                "properties": {"name": {"type": "string", "description": "Название монстра"}},
+                "required": ["name"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "roll_loot",
+            "description": "Бросить добычу по таблице и сразу положить её в инвентарь. Только когда игрок "
+            "обыскал тело, логово или вскрыл сокровищницу; один раз на каждое место. Не выдумывай "
+            "монеты и магические предметы сам.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "kind": {
+                        "type": "string",
+                        "enum": list(srd.LOOT_KINDS),
+                        "description": "pocket — карманы врага, lair — тайник или логово, "
+                        "hoard — сокровищница в конце приключения",
+                    },
+                    "cr": {"type": "number", "minimum": 0, "maximum": 20, "description": "CR врага или места"},
+                },
+                "required": ["kind", "cr"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "spend_coins",
+            "description": "Списать монеты игрока (покупка, взятка, плата). remove_item для монет не используй.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "gp": {"type": "integer", "minimum": 0},
+                    "sp": {"type": "integer", "minimum": 0},
+                    "cp": {"type": "integer", "minimum": 0},
+                    "reason": {"type": "string"},
+                },
             },
         },
     },
@@ -339,6 +456,11 @@ _SHARED_NAMES = (
     "enemy_attack",
     "end_combat",
     "update_world_fact",
+    "lookup_monster",
+    "roll_loot",
+    "spend_coins",
+    "set_npc",
+    "gm_override",
 )
 _PLAYER_ATTACK_5E = {
     "type": "function",
@@ -460,7 +582,10 @@ async def execute_tool(
         if name == "start_combat":
             if await _get_combat(session, campaign.id) is not None:
                 return {"error": "бой уже идёт"}, None
-            enemies = validate_enemies(args.get("enemies"), character.name)
+            enemies = validate_enemies(
+                args.get("enemies"), character.name, await npcs.dead_names(session, campaign.id)
+            )
+            await npcs.join_fight(session, campaign.id, enemies)
             player_init = roll_dice("1d20").total + ability_modifier(character.stats["dexterity"])
             inits = [(character.name, player_init)] + [(e["name"], roll_dice("1d20").total) for e in enemies]
             order = [n for n, _ in sorted(inits, key=lambda pair: -pair[1])]
@@ -479,7 +604,8 @@ async def execute_tool(
                 return {"error": "нет активного боя"}, None
             enemies = [dict(e) for e in combat.state["enemies"]]
             target_name = str(args.get("target", "")).strip()
-            enemy = next((e for e in enemies if e["name"] == target_name and e["hp"] > 0), None)
+            wanted = npcs.key_of(target_name)
+            enemy = next((e for e in enemies if npcs.key_of(e["name"]) == wanted and e["hp"] > 0), None)
             if enemy is None:
                 alive = ", ".join(e["name"] for e in enemies if e["hp"] > 0)
                 return {"error": f"нет такого живого врага: {target_name} (живые: {alive})"}, None
@@ -496,6 +622,9 @@ async def execute_tool(
                 row = await _get_5e(session, character.id)
                 if row is not None:
                     crit_min = champion_crit_min(character.archetype, row.state.get("subclass", ""), character.level)
+            notation = str(args.get("damage", "1d6"))
+            # проверяем нотацию до d20: иначе ошибка даёт бесплатный переброс атаки
+            roll_attack_damage(notation, False)
             check = roll_check(
                 ability=ability,
                 modifier=modifier,
@@ -505,13 +634,13 @@ async def execute_tool(
                 disadvantage=bool(args.get("disadvantage", False)),
                 crit_min=crit_min,
             )
-            notation = str(args.get("damage", "1d6"))
             damage = None
             if check.success:
-                damage = roll_dice(notation).total * (2 if check.critical else 1)
+                damage = roll_attack_damage(notation, check.critical, roll_dice)
                 enemy["hp"] = max(0, enemy["hp"] - damage)
             # JSON-колонка не отслеживает мутации вложенных dict — переприсваиваем state целиком.
             combat.state = {**combat.state, "enemies": enemies}
+            await npcs.set_hp(session, campaign.id, enemy["name"], enemy["hp"])
             combat_over = all(e["hp"] <= 0 for e in enemies)
             if combat_over:
                 await session.delete(combat)
@@ -534,6 +663,10 @@ async def execute_tool(
             card = {"kind": "attack", **data}
             if combat_over:
                 data["hint"] = "все враги повержены — бой окончен; вызови award_xp за победу"
+                if xp := sum(e.get("xp", 0) for e in enemies):
+                    data["hint"] += (
+                        f"; по статблокам {xp} XP на всю партию (раздели поровну, за один вызов не больше 1000)"
+                    )
             return data, card
 
         if name == "enemy_attack":
@@ -541,41 +674,58 @@ async def execute_tool(
             if combat is None:
                 return {"error": "нет активного боя"}, None
             enemy_name = str(args.get("enemy", "")).strip()
-            enemy = next((e for e in combat.state["enemies"] if e["name"] == enemy_name and e["hp"] > 0), None)
+            enemy = next(
+                (
+                    e
+                    for e in combat.state["enemies"]
+                    if npcs.key_of(e["name"]) == npcs.key_of(enemy_name) and e["hp"] > 0
+                ),
+                None,
+            )
             if enemy is None:
                 return {"error": f"нет такого живого врага: {enemy_name}"}, None
+            strikes = enemy.get("strikes") or [{"name": "", "bonus": enemy["attack"], "damage": enemy["damage"]}]
+            turn = enemy.get("next", 0) % len(strikes)
+            strike = strikes[turn]
+            if len(strikes) > 1:
+                enemies = [{**e, "next": turn + 1} if e["name"] == enemy["name"] else e for e in combat.state["enemies"]]
+                combat.state = {**combat.state, "enemies": enemies}
             kept = roll_dice("1d20").total
             shift = 0 if campaign.system == "5e" else DC_SHIFT[character.difficulty]
-            defense = player_defense(character) - shift
-            hit = kept == 20 or (kept != 1 and kept + enemy["attack"] >= defense)
+            if campaign.system == "5e":
+                row = await _get_5e(session, character.id)
+                defense = armor_class(character, row.state.get("subclass", "") if row else "")
+            else:
+                defense = player_defense(character) - shift
+            hit = kept == 20 or (kept != 1 and kept + strike["bonus"] >= defense)
             damage = None
             if hit:
-                damage = roll_dice(enemy["damage"]).total * (2 if kept == 20 else 1)
+                damage = (
+                    roll_strike_damage(strike, roll_dice)
+                    if kept != 20
+                    else sum(
+                        roll_attack_damage(d, True, roll_dice) if not d.startswith("=") else int(d[1:])
+                        for d in (strike["damage"], *strike.get("extra", []))
+                    )
+                )
                 character.hp = max(0, character.hp - damage)
-            if character.hp <= 0 and not combat.state.get("party"):
-                restore_character(character, combat.snapshot)
-                await session.delete(combat)
-                data = {
-                    "player_dead": True,
-                    "combat_over": True,
-                    "hp": character.hp,
-                    "max_hp": character.max_hp,
-                    "hint": "игрок пал; код откатил персонажа к началу боя — опиши поражение и назначь "
-                    "нарративный штраф (remove_item / update_world_fact)",
-                }
-                return data, {"kind": "death", "actor": enemy["name"], "hp": character.hp, "max_hp": character.max_hp}
             data = {
                 "actor": enemy["name"],
                 "kept": kept,
-                "modifier": enemy["attack"],
-                "total": kept + enemy["attack"],
+                "modifier": strike["bonus"],
+                "total": kept + strike["bonus"],
+                "attack_name": strike["name"],
                 "ac": defense,
                 "hit": hit,
                 "damage": damage,
                 "hp": character.hp,
                 "max_hp": character.max_hp,
             }
-            return data, {"kind": "enemy_attack", **data}
+            card = {"kind": "enemy_attack", **data}
+            left = len(strikes) - turn - 1
+            if left:
+                data = data | {"hint": f"мультиатака: вызови enemy_attack для {enemy_name} ещё {left} раз"}
+            return data, card
 
         if name == "end_combat":
             combat = await _get_combat(session, campaign.id)
@@ -672,6 +822,8 @@ async def execute_tool(
             return data, {"kind": "spell", **data}
 
         if name in ("short_rest", "long_rest"):
+            if await _get_combat(session, campaign.id) is not None:
+                return {"error": "отдыхать посреди боя нельзя"}, None
             if campaign.system != "5e":
                 return {"error": f"{name} только для игр 5e"}, None
             row = await _get_5e(session, character.id)
@@ -722,11 +874,70 @@ async def execute_tool(
                     select(WorldFact).where(WorldFact.campaign_id == campaign.id, WorldFact.key == key)
                 )
             ).scalar_one_or_none()
-            if existing is None:
+            data = {"key": key, "fact": fact}
+            if quests.is_quest_key(key):
+                data["status"] = await quests.save_quest(session, campaign.id, existing, key, fact, args.get("status"))
+            elif existing is None:
                 session.add(WorldFact(campaign_id=campaign.id, key=key, fact=fact))
             else:
                 existing.fact = fact
-            return {"ok": True, "key": key, "fact": fact}, {"kind": "fact", "key": key, "fact": fact}
+            return {"ok": True, **data}, {"kind": "fact", **data}
+
+        if name == "set_npc":
+            data = await npcs.update(session, campaign.id, args)
+            return data, None
+
+        if name == "gm_override":
+            reason = str(args.get("reason", "")).strip()[:200]
+            if not reason:
+                return {"error": "нужна причина исправления"}, None
+            changes = []
+            combat = await _get_combat(session, campaign.id)
+            if args.get("hp") is not None:
+                character.hp = max(1, min(character.max_hp, int(args["hp"])))
+                changes.append(f"{character.name}: HP {character.hp}/{character.max_hp}")
+                if combat is not None and character.name in combat.state.get("out", []):
+                    combat.state = {**combat.state, "out": [n for n in combat.state["out"] if n != character.name]}
+            if args.get("enemy") and args.get("enemy_hp") is not None and combat is not None:
+                wanted = npcs.key_of(str(args["enemy"]))
+                enemies = [dict(e) for e in combat.state["enemies"]]
+                enemy = next((e for e in enemies if npcs.key_of(e["name"]) == wanted), None)
+                if enemy is None:
+                    return {"error": f"нет такого врага: {args['enemy']}"}, None
+                enemy["hp"] = max(0, min(enemy["max_hp"], int(args["enemy_hp"])))
+                combat.state = {**combat.state, "enemies": enemies}
+                await npcs.set_hp(session, campaign.id, enemy["name"], enemy["hp"])
+                changes.append(f"{enemy['name']}: HP {enemy['hp']}/{enemy['max_hp']}")
+                if all(e["hp"] <= 0 for e in enemies):
+                    args = args | {"end_combat": True}
+            if args.get("end_combat") and combat is not None:
+                await session.delete(combat)
+                changes.append("бой прекращён")
+            if not changes:
+                return {"error": "нечего менять: укажи hp, enemy+enemy_hp или end_combat"}, None
+            data = {"reason": reason, "changes": "; ".join(changes)}
+            return data, {"kind": "gm_fix", **data}
+
+        if name == "lookup_monster":
+            query = str(args.get("name", "")).strip()
+            key = srd.find_monster(query)
+            if key is None:
+                return {"error": f"нет в бестиарии: {query}", "similar": srd.suggest_monsters(query)}, None
+            # без карточки: статблок видит только мастер
+            return srd.statblock(key) | {"safe_cr_for_one_hero": srd.safe_cr(character.level)}, None
+
+        if name == "roll_loot":
+            loot = srd.roll_loot(str(args.get("kind", "")), float(args.get("cr", 0)), character.level)
+            names = [item["name"] for item in loot["items"]]
+            character.inventory = [*srd.add_coins(character.inventory, loot["coins"]), *names]
+            card = {"kind": "loot", "coins": srd.format_coins(loot["coins"]), "items": names}
+            return {**card, "items": loot["items"], "note": "уже в инвентаре, add_item не нужен"}, card
+
+        if name == "spend_coins":
+            coins = {c: max(0, int(args.get(c, 0))) for c in ("gp", "sp", "cp")}
+            character.inventory = srd.spend_coins(character.inventory, coins)
+            data = {"coins": srd.format_coins(coins), "reason": args.get("reason", "")}
+            return data | {"inventory": character.inventory}, {"kind": "spend", **data}
 
         return {"error": f"неизвестный инструмент: {name}"}, None
     except (DiceError, ValueError, TypeError) as exc:
@@ -753,6 +964,12 @@ def cards_summary(cards: list[dict]) -> str:
             parts.append(f"HP {card['delta']:+d} → {card['hp']}/{card['max_hp']}")
         elif kind == "item":
             parts.append(f"предмет {'+' if card['action'] == 'add' else '−'}{card['item']}")
+        elif kind == "loot":
+            parts.append("добыча: " + ", ".join(filter(None, [card["coins"], *card["items"]])))
+        elif kind == "spend":
+            parts.append(f"потрачено {card['coins']}")
+        elif kind == "gm_fix":
+            parts.append(f"мастер исправил ошибку: {card['changes']}")
         elif kind == "fact":
             parts.append(f"журнал: {card['key']}")
         elif kind == "combat_start":

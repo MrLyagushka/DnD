@@ -11,9 +11,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.deps import SessionDep, UserDep, get_active_campaign, get_active_character, set_active_campaign
 from app.api.slots import MAX_SLOTS
 from app.api.story import take_pending_secret
-from app.db.models import Campaign, Character, Character5e, User
+from app.db.models import Campaign, Character, Character5e, User, WorldFact
 from app.game.party import party_characters
 from app.game.combat import xp_to_next
+from app.game.quests import is_quest_key, quest_view
+from app.game import npcs
+from app.game.combat import armor_class
 from app.game.dice import DiceError, roll_check, roll_dice
 from app.game.rules import ABILITIES, ARCHETYPES, DIFFICULTIES, ability_modifier, new_character
 from app.game.rules5e import (
@@ -29,6 +32,8 @@ from app.game.rules5e import (
     new_5e_state,
     proficiency_bonus,
     race_traits,
+    save_modifier,
+    skill_modifier,
     spell_pick_counts,
     starting_hp_5e,
     subclass_features,
@@ -58,6 +63,7 @@ class CharacterCreate(BaseModel):
     ancestry: str | None = None
     story: str = Field(default="", max_length=4000)
     story_title: str = Field(default="", max_length=60)
+    hardcore: bool = False
 
 
 class AsiRequest(BaseModel):
@@ -79,6 +85,8 @@ class RollRequest(BaseModel):
 
 def character_sheet(character: Character, system: str = "demo", state5e: dict | None = None) -> dict:
     """Serialize a character with derived ability modifiers (+ 5e block for 5e games)."""
+    # Порядок характеристик — как на листе (Сил, Лов, Тел, Инт, Мдр, Хар), а не как их прислал клиент
+    stats = {key: character.stats[key] for key in ABILITIES if key in character.stats}
     sheet = {
         "id": character.id,
         "name": character.name,
@@ -87,8 +95,8 @@ def character_sheet(character: Character, system: str = "demo", state5e: dict | 
         "backstory": character.backstory,
         "difficulty": character.difficulty,
         "system": system,
-        "stats": character.stats,
-        "modifiers": {key: ability_modifier(score) for key, score in character.stats.items()},
+        "stats": stats,
+        "modifiers": {key: ability_modifier(score) for key, score in stats.items()},
         "hp": character.hp,
         "max_hp": character.max_hp,
         "level": character.level,
@@ -98,16 +106,26 @@ def character_sheet(character: Character, system: str = "demo", state5e: dict | 
         "inventory": character.inventory,
     }
     if system == "5e":
+        sheet["ac"] = armor_class(character, (state5e or {}).get("subclass", ""))
         cls = CLASSES[character.archetype]
         sheet["xp_to_next"] = xp_to_next_5e(character.level, character.xp)
         sheet["class_name"] = cls["name"]
         sheet["proficiency_bonus"] = proficiency_bonus(character.level)
         sheet["casting_ability"] = cls["casting"]["ability"] if cls["casting"] else None
         if state5e is not None:
+            order = list(ABILITIES)
             sheet["skills"] = [
-                {"key": key, "name": name, "ability_name": ABILITIES[ability], "proficient": key in state5e["skills"]}
-                for key, (name, ability) in SKILLS.items()
+                {
+                    "key": key,
+                    "name": name,
+                    "ability": ability,
+                    "ability_name": ABILITIES[ability],
+                    "proficient": key in state5e["skills"],
+                    "bonus": skill_modifier(character.stats, state5e, key, character.level),
+                }
+                for key, (name, ability) in sorted(SKILLS.items(), key=lambda s: (order.index(s[1][1]), s[1][0]))
             ]
+            sheet["saves"] = {key: save_modifier(character.stats, state5e, key, character.level) for key in ABILITIES}
             sheet["saves_proficient"] = state5e["saves"]
             sheet["spell_slots"] = state5e["slots"]
             sheet["hit_dice"] = {
@@ -140,6 +158,15 @@ def character_sheet(character: Character, system: str = "demo", state5e: dict | 
     return sheet
 
 
+def world_flags(sheet: dict, campaign: Campaign) -> dict:
+    """Состояние мира для клиента: хардкор, мир окончен, герой погиб."""
+    return sheet | {
+        "hardcore": bool(campaign.hardcore),
+        "dead": bool(campaign.dead),
+        "fallen": bool(campaign.hardcore) and sheet["hp"] <= 0,
+    }
+
+
 async def full_sheet(session: AsyncSession, character: Character, campaign: Campaign) -> dict:
     """Character sheet with the campaign system and (for 5e) the persisted 5e state."""
     state = None
@@ -148,7 +175,7 @@ async def full_sheet(session: AsyncSession, character: Character, campaign: Camp
             await session.execute(select(Character5e).where(Character5e.character_id == character.id))
         ).scalar_one_or_none()
         state = row.state if row is not None else None
-    return character_sheet(character, campaign.system, state)
+    return world_flags(character_sheet(character, campaign.system, state), campaign)
 
 
 async def _get_character(user: User, session: AsyncSession) -> Character | None:
@@ -279,6 +306,7 @@ async def create_character(body: CharacterCreate, user: UserDep, session: Sessio
         campaign.story = story
         campaign.dm_secret = secret if story else ""
         campaign.name = body.story_title.strip() or body.name
+        campaign.hardcore = body.hardcore
     session.add(character)
     await session.flush()
     if body.system == "5e":
@@ -326,10 +354,38 @@ async def spend_asi(body: AsiRequest, user: UserDep, session: SessionDep) -> dic
         raise HTTPException(status_code=422, detail=f"неизвестная характеристика: {body.ability}")
     if character.stats[body.ability] > 18:
         raise HTTPException(status_code=422, detail="характеристика уже на максимуме (20)")
+    old_modifier = ability_modifier(character.stats[body.ability])
     character.stats = {**character.stats, body.ability: character.stats[body.ability] + 2}
+    if body.ability == "constitution":
+        # 5e: выросший модификатор Телосложения даёт +1 max HP за каждый уровень, задним числом
+        gain = (ability_modifier(character.stats["constitution"]) - old_modifier) * character.level
+        character.max_hp += gain
+        if character.hp > 0:  # павшего повышение не поднимает
+            character.hp += gain
     row.state = {**row.state, "pending_asi": row.state["pending_asi"] - 1}
     await session.commit()
     return await full_sheet(session, character, campaign)
+
+
+@router.get("/game/quests")
+async def quests(user: UserDep, session: SessionDep) -> dict:
+    """Журнал заданий активной игры: цели и квесты из журнала мира."""
+    campaign = await get_active_campaign(user, session)
+    if campaign is None:
+        return {"quests": []}
+    rows = (
+        await session.execute(select(WorldFact).where(WorldFact.campaign_id == campaign.id).order_by(WorldFact.id))
+    ).scalars()
+    return {"quests": [quest_view(row) for row in rows if is_quest_key(row.key)]}
+
+
+@router.get("/game/npcs")
+async def list_npcs(user: UserDep, session: SessionDep) -> dict:
+    """Листы встреченных NPC активной игры."""
+    campaign = await get_active_campaign(user, session)
+    if campaign is None:
+        return {"npcs": []}
+    return {"npcs": [npcs.view(row) for row in await npcs.all_npcs(session, campaign.id)]}
 
 
 @router.post("/game/roll")

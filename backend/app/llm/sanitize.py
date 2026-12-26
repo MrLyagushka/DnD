@@ -7,11 +7,14 @@ Qwen иногда вместо function-calling пишет вызов прямо
 import json
 import re
 
+from app.voice.speakers import MARKER_RE, PARTIAL_MARKER_RE
+
 _FUNCTION_RE = re.compile(r"<function=(\w+)>(.*?)(?:</function>|$)", re.S)
 _PARAM_RE = re.compile(r"<parameter=(\w+)>\s*(.*?)\s*</parameter>", re.S)
 _KWARG_RE = re.compile(r"(\w+)\s*=\s*(\"[^\"]*\"|'[^']*'|[^,()]+)")
 
 _JUNK = (
+    MARKER_RE,
     re.compile(r"<think>.*?(?:</think>|$)", re.S),
     re.compile(r"```.*?(?:```|$)", re.S),
     re.compile(r"\[\s*механика\b[^\n]*(?:\]|$)", re.I | re.M),
@@ -102,9 +105,12 @@ class StreamSanitizer:
         self._buf += text
         if self._held:
             return ""
+        # метки голосов убираем на лету, чтобы стрим не замирал на реплике NPC
+        self._buf = MARKER_RE.sub("", self._buf)
         match = _SUSPICIOUS_RE.search(self._buf)
         if match:
-            cut, self._held = match.start(), True
+            cut = match.start()
+            self._held = not PARTIAL_MARKER_RE.match(self._buf, cut)
         else:
             cut = len(self._buf)
             word = "механика"

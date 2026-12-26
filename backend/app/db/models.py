@@ -2,7 +2,19 @@
 
 from datetime import datetime
 
-from sqlalchemy import JSON, BigInteger, DateTime, Float, ForeignKey, Integer, String, Text, UniqueConstraint, func
+from sqlalchemy import (
+    JSON,
+    BigInteger,
+    Boolean,
+    DateTime,
+    Float,
+    ForeignKey,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+    func,
+)
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.database import Base
@@ -52,6 +64,8 @@ class Campaign(Base):
     system: Mapped[str] = mapped_column(String(10), default="demo", server_default="demo")
     story: Mapped[str] = mapped_column(Text, default="", server_default="")
     dm_secret: Mapped[str] = mapped_column(Text, default="", server_default="")
+    hardcore: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")  # смерть окончательна
+    dead: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")  # мир окончен, только чтение
     invite_code: Mapped[str | None] = mapped_column(String(16), default=None)
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
 
@@ -100,6 +114,7 @@ class Message(Base):
     content: Mapped[str] = mapped_column(Text)
     cards: Mapped[list] = mapped_column(JSON, default=list)
     author: Mapped[str | None] = mapped_column(String(40), default=None)
+    speech: Mapped[list | None] = mapped_column(JSON, default=list)  # реплики NPC: speaker/gender/voice/line
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
 
 
@@ -175,4 +190,30 @@ class WorldFact(Base):
     campaign_id: Mapped[int] = mapped_column(ForeignKey("campaigns.id"), index=True)
     key: Mapped[str] = mapped_column(String(64))
     fact: Mapped[str] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(String(10), default="active", server_default="active")  # для целей и квестов
     updated_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now(), onupdate=func.now())
+
+
+class NpcVoice(Base):
+    """TTS voice pinned to an NPC for the whole campaign."""
+
+    __tablename__ = "npc_voices"
+    __table_args__ = (UniqueConstraint("campaign_id", "name"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    campaign_id: Mapped[int] = mapped_column(ForeignKey("campaigns.id"), index=True)
+    name: Mapped[str] = mapped_column(String(40))
+    voice: Mapped[str] = mapped_column(String(32))
+
+
+class Npc(Base):
+    """Sheet of a non-player character: numbers are owned by code."""
+
+    __tablename__ = "npcs"
+    __table_args__ = (UniqueConstraint("campaign_id", "key"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    campaign_id: Mapped[int] = mapped_column(ForeignKey("campaigns.id"), index=True)
+    key: Mapped[str] = mapped_column(String(40))
+    data: Mapped[dict] = mapped_column(JSON)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())

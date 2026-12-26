@@ -4,13 +4,16 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import SessionDep, UserDep, get_user_settings
-from app.db.models import AudioCache, UsageEvent
+from app.api.deps import SessionDep, UserDep, get_active_campaign, get_user_settings
+from app.db.models import AudioCache, Message, UsageEvent
+from app.llm.sanitize import strip_mechanics
+from app.voice.speakers import split_segments
 from app.voice.stt import transcribe
 from app.voice.yandex import audio_hash, cache_path, synthesize
 
@@ -24,6 +27,7 @@ class TtsRequest(BaseModel):
     """Body of POST /api/voice/tts."""
 
     text: str = Field(min_length=1, max_length=MAX_TTS_CHARS)
+    message_id: int | None = None  # сообщение рассказчика: реплики NPC озвучиваются их голосами
 
 
 def _month_start() -> datetime:
@@ -89,28 +93,46 @@ async def stt(request: Request, file: UploadFile, user: UserDep, session: Sessio
     return {"text": text}
 
 
-@router.post("/tts")
-async def tts(body: TtsRequest, request: Request, user: UserDep, session: SessionDep) -> FileResponse:
+@router.post("/tts", response_model=None)
+async def tts(body: TtsRequest, request: Request, user: UserDep, session: SessionDep) -> Response:
     settings = request.app.state.settings
     text = body.text.strip()
     if not text:
         raise HTTPException(status_code=422, detail="пустой текст")
     if not settings.yandex_tts_api_key:
         raise HTTPException(status_code=503, detail="озвучка не настроена: заполни YANDEX_TTS_API_KEY")
+    user_id = user.id
     voice, _speed = await _voice_prefs(request, user, session)
+    segments = [(text, voice)]
+    if body.message_id is not None:
+        campaign = await get_active_campaign(user, session)
+        message = await session.get(Message, body.message_id)
+        if message is None or campaign is None or message.campaign_id != campaign.id:
+            raise HTTPException(status_code=404, detail="сообщение не найдено")
+        if message.role == "assistant" and message.speech:
+            segments = split_segments(strip_mechanics(message.content), message.speech, voice) or segments
     # Yandex v1 ломает речь при speed > 1: синтезируем на 1.0, темп задаёт плеер (playbackRate).
-    # Кэш общий для всех скоростей — повторные прослушивания дешевле.
-    digest = audio_hash(text, voice, 1.0)
-    path = cache_path(settings.data_dir, digest)
-    if not path.exists():
-        used = await _chars_used(session)
-        if used + len(text) > settings.tts_monthly_char_cap:
-            raise HTTPException(status_code=429, detail="месячный лимит озвучки исчерпан — текст без звука")
-        try:
-            await synthesize(text, voice, 1.0, settings.yandex_tts_api_key, settings.data_dir)
-        except Exception as exc:
-            raise HTTPException(status_code=502, detail=f"озвучка не удалась (голос {voice}): {exc}") from exc
-        session.add(AudioCache(hash=digest, voice=voice, chars=len(text)))
-        session.add(UsageEvent(user_id=user.id, kind="tts_chars", amount=len(text)))
-        await session.commit()
-    return FileResponse(path, media_type="audio/mpeg", filename=f"{digest[:12]}.mp3")
+    # Кэш по (текст, голос), общий для всех скоростей и игроков.
+    paths = []
+    for chunk, chunk_voice in segments:
+        digest = audio_hash(chunk, chunk_voice, 1.0)
+        path = cache_path(settings.data_dir, digest)
+        if not path.exists():
+            used = await _chars_used(session)
+            if used + len(chunk) > settings.tts_monthly_char_cap:
+                raise HTTPException(status_code=429, detail="месячный лимит озвучки исчерпан — текст без звука")
+            try:
+                await synthesize(chunk, chunk_voice, 1.0, settings.yandex_tts_api_key, settings.data_dir)
+            except Exception as exc:
+                raise HTTPException(status_code=502, detail=f"озвучка не удалась (голос {chunk_voice}): {exc}") from exc
+            session.add(AudioCache(hash=digest, voice=chunk_voice, chars=len(chunk)))
+            session.add(UsageEvent(user_id=user_id, kind="tts_chars", amount=len(chunk)))
+            try:
+                await session.commit()
+            except IntegrityError:  # тот же фрагмент одновременно озвучил другой игрок партии
+                await session.rollback()
+        paths.append(path)
+    if len(paths) == 1:
+        return FileResponse(paths[0], media_type="audio/mpeg", filename=paths[0].name)
+    # MP3 — поток независимых кадров, поэтому куски склеиваются простым сложением байтов
+    return Response(b"".join(p.read_bytes() for p in paths), media_type="audio/mpeg")

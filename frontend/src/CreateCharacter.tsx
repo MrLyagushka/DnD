@@ -44,6 +44,7 @@ function CreateCharacter({ onCreated }: Props) {
   const [premise, setPremise] = useState('')
   const [storyTitle, setStoryTitle] = useState('')
   const [storyText, setStoryText] = useState('')
+  const [hardcore, setHardcore] = useState(false)
   const [generated, setGenerated] = useState(false)
   const [generating, setGenerating] = useState(false)
   const [error, setError] = useState('')
@@ -131,6 +132,7 @@ function CreateCharacter({ onCreated }: Props) {
         skills: chosenSkills,
         story: storyText.trim(),
         story_title: storyTitle.trim(),
+        hardcore,
       }
       if (race) payload.race = race
       if (subclass) payload.subclass = subclass
@@ -477,6 +479,13 @@ function CreateCharacter({ onCreated }: Props) {
       </div>
 
       {error && <p className="status status-error">{error}</p>}
+      <label className="hardcore-toggle">
+        <input type="checkbox" checked={hardcore} onChange={(e) => setHardcore(e.target.checked)} />
+        <span>
+          <b>💀 Хардкор</b>
+          <span className="sheet-hint">Смерть окончательна: мир останется только для чтения.</span>
+        </span>
+      </label>
       <button
         className="btn"
         type="submit"

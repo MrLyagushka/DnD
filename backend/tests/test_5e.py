@@ -229,6 +229,28 @@ async def test_award_xp_5e_then_asi(tmp_path: Path) -> None:
         assert (await client.post("/api/character/asi", json={"ability": "strength"}, headers=AUTH)).status_code == 409
 
 
+async def test_asi_constitution_raises_max_hp(tmp_path: Path) -> None:
+    llm = FakeLLM(
+        [
+            [
+                tool_call("award_xp", {"amount": 1000, "reason": "квест"}),
+                tool_call("award_xp", {"amount": 1000, "reason": "квест"}, index=1),
+                tool_call("award_xp", {"amount": 700, "reason": "квест"}, index=2),
+            ],
+            [text_chunk("Ты стал сильнее.")],
+        ]
+    )
+    async with chat_client(tmp_path, llm) as (client, _app):
+        await create_5e(client)
+        await client.post("/api/game/turn", json={"text": "завершаю квест"}, headers=AUTH)
+        before = (await client.get("/api/character", headers=AUTH)).json()
+        sheet = (await client.post("/api/character/asi", json={"ability": "constitution"}, headers=AUTH)).json()
+        gain = (sheet["modifiers"]["constitution"] - before["modifiers"]["constitution"]) * sheet["level"]
+        assert gain > 0
+        assert sheet["max_hp"] == before["max_hp"] + gain
+        assert sheet["hp"] == before["hp"] + gain
+
+
 async def test_asi_rejected_for_demo(tmp_path: Path) -> None:
     async with chat_client(tmp_path, FakeLLM([])) as (client, _app):
         await client.post(

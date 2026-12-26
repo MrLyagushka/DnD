@@ -901,3 +901,114 @@ button {
 textarea.chat-input {
   resize: none;
 }
+
+/* Лист: характеристика со своими спасброском и навыками */
+.ability-list,
+.ability-list ul,
+.quest-list,
+.quest-track {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.ability {
+  display: flex;
+  gap: 12px;
+  padding: 10px 0;
+  border-top: 1px dashed var(--accent);
+}
+
+.ability-score {
+  flex: 0 0 56px;
+  align-self: flex-start;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 6px 0;
+  border-radius: 12px;
+  background: var(--bg);
+}
+
+.ability-score b {
+  font-size: 1.3rem;
+}
+
+.ability-score span {
+  font-size: 0.8rem;
+  opacity: 0.75;
+}
+
+.ability-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.ability-body li {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.85rem;
+}
+
+/* Журнал заданий */
+.quest {
+  padding: 10px 0;
+  border-top: 1px dashed var(--accent);
+}
+
+.quest-done p {
+  opacity: 0.7;
+}
+
+.quest-track {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+}
+
+.quest-step {
+  padding-top: 4px;
+  border-top: 4px solid rgba(248, 168, 200, 0.35);
+  font-size: 0.75rem;
+  opacity: 0.6;
+}
+
+.quest-step-on {
+  border-top-color: var(--error);
+  opacity: 1;
+}
+
+.quest-done .quest-step-on {
+  border-top-color: var(--ok);
+}
+
+.hardcore-toggle {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  margin-bottom: 12px;
+}
+
+.hardcore-toggle .sheet-hint {
+  display: block;
+}
+
+.hardcore-toggle input {
+  margin-top: 5px;
+  accent-color: var(--error);
+}
+
+.npc {
+  padding: 8px 0;
+  border-top: 1px dashed var(--accent);
+}
+
+.npc summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.npc summary .sheet-hint {
+  font-weight: 400;
+}

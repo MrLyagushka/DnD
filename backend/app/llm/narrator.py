@@ -7,9 +7,12 @@ from collections.abc import AsyncIterator
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.game import character_sheet
+from app.api.game import character_sheet, world_flags
 from app.db.models import Campaign, Character, Character5e, Combat, Message, WorldFact
+from app.game import npcs
 from app.game.party import party_characters, party_prompt, party_tool, party_tools
+from app.game.turnguard import TurnGuard
+from app.llm.dedupe import Deduper
 from app.llm.guards import spell_requested
 from app.llm.prompts import INTRO_INSTRUCTION, INTRO_TEXT, build_system_prompt
 from app.llm.sanitize import StreamSanitizer, strip_mechanics
@@ -19,6 +22,7 @@ from app.llm.tools import (
     tool_result_message,
 )
 from app.memory.summarizer import RAW_WINDOW, fit_prompt_budget, maintain_memory, memory_block
+from app.voice.speakers import assign_voices, extract_speech, restore_markers
 
 logger = logging.getLogger(__name__)
 
@@ -44,6 +48,8 @@ async def _history_messages(session: AsyncSession, campaign_id: int) -> tuple[li
         content = strip_mechanics(row.content)
         if row.role == "assistant" and row.cards:
             recaps.append(cards_summary(row.cards))
+        if row.role == "assistant" and row.speech:
+            content = restore_markers(content, row.speech)
         if row.role == "user" and row.author and content != INTRO_TEXT:
             content = f"{row.author}: {content}"
         messages.append({"role": row.role, "content": content})
@@ -69,6 +75,7 @@ async def run_turn(
     llm,
     model: str,
     summary_model: str,
+    narrator_voice: str = "",
 ) -> AsyncIterator[dict]:
     """Run one turn, yielding SSE events: card / delta / done.
 
@@ -77,7 +84,7 @@ async def run_turn(
     Memory maintenance (scene summaries) runs after the done event.
     """
     facts = [
-        {"key": f.key, "fact": f.fact}
+        {"key": f.key, "fact": f.fact, "status": f.status}
         for f in (await session.execute(select(WorldFact).where(WorldFact.campaign_id == campaign.id))).scalars()
     ]
     history, recaps = await _history_messages(session, campaign.id)
@@ -97,7 +104,10 @@ async def run_turn(
         system=campaign.system,
         story=campaign.story,
         dm_secret=campaign.dm_secret,
+        hardcore=campaign.hardcore,
     )
+    if npc_block := await npcs.prompt_block(session, campaign.id):
+        system += "\n\n" + npc_block
     party = await party_characters(session, campaign)
     multiplayer = len(party) > 1
     if multiplayer:
@@ -116,6 +126,9 @@ async def run_turn(
 
     cards: list[dict] = []
     text_parts: list[str] = []
+    raw_parts: list[str] = []  # ответ до чистки: в нём метки говорящих
+    guard = TurnGuard(user_text)
+    dedupe = Deduper()
     tool_names = {t["function"]["name"] for t in party_tools(campaign.system, multiplayer)}
     spell_cast = spell_refused = False
     for round_no in range(MAX_TOOL_ROUNDS + 1):
@@ -133,13 +146,14 @@ async def run_turn(
             if delta is None:
                 continue
             if delta.content:
-                piece = sanitizer.feed(delta.content)
+                raw_parts.append(delta.content)
+                piece = dedupe.feed(sanitizer.feed(delta.content))
                 if piece:
                     round_text.append(piece)
                     yield {"type": "delta", "text": piece}
             for tc in delta.tool_calls or []:
                 _accumulate_tool_call(calls.setdefault(tc.index, {"id": "", "name": "", "arguments": ""}), tc)
-        tail = sanitizer.flush()
+        tail = dedupe.feed(sanitizer.flush()) + dedupe.flush()
         if tail:
             round_text.append(tail)
             yield {"type": "delta", "text": tail}
@@ -156,6 +170,7 @@ async def run_turn(
             break
         ordered = [calls[i] for i in sorted(calls)]
         messages.append(tool_call_message(ordered, text))
+        failed = False
         for call in ordered:
             name = call["name"]
             try:
@@ -171,35 +186,58 @@ async def run_turn(
                 and args.get("ability") in ("intelligence", "wisdom", "charisma")
             )
             if args is None:
-                result, card = {"error": "аргументы — не JSON-объект, повтори вызов"}, None
+                result = {"error": "аргументы — не JSON-объект, повтори вызов"}
             elif name == "cast_spell" and not spell_requested(str(args.get("name", "")), user_text, last_reply):
                 spell_refused = True
-                result, card = (
-                    {
-                        "error": "игрок не называл это заклинание: не колдуй и не атакуй за него, "
-                        "спроси, какое заклинание он применяет"
-                    },
-                    None,
-                )
+                result = {
+                    "error": "игрок не называл это заклинание: не колдуй и не атакуй за него, "
+                    "спроси, какое заклинание он применяет"
+                }
             elif name == "player_attack" and (spell_refused or (magic_attack and not spell_cast)):
-                result, card = {"error": "магическая атака — только после cast_spell по заявке игрока"}, None
+                result = {"error": "магическая атака — только после cast_spell по заявке игрока"}
             else:
-                result, card = await party_tool(name, args, character, campaign, session, party)
-                spell_cast = spell_cast or (name == "cast_spell" and card is not None)
-            if card is not None:
-                cards.append(card)
-                yield {"type": "card", "card": card}
+                actor = next(
+                    (c for c in party if c.name.casefold() == str(args.get("actor", "")).strip().casefold()), character
+                )
+                fight = (
+                    await session.execute(select(Combat).where(Combat.campaign_id == campaign.id))
+                ).scalar_one_or_none()
+                if refusal := guard.check(name, args, actor, fight):
+                    result, new_cards = {"error": refusal}, []
+                else:
+                    result, new_cards = await party_tool(name, args, character, campaign, session, party)
+                    guard.record(name, args, result, actor)
+                    spell_cast = spell_cast or (name == "cast_spell" and bool(new_cards))
+                for card in new_cards:
+                    cards.append(card)
+                    yield {"type": "card", "card": card}
+            failed = failed or "error" in result
+            if text and call is ordered[-1]:
+                result = result | {"уже_показано": "твой текст игрок уже видел: не повторяй его"}
             messages.append(tool_result_message(call["id"], result))
+        # ответ уже дан, а вызовы были только учётные: ещё один раунд лишь повторил бы текст
+        if text and not failed and all(c["name"] in ("update_world_fact", "set_npc") for c in ordered):
+            break
 
+    speech = await assign_voices(session, campaign.id, extract_speech("".join(raw_parts)), narrator_voice)
+    for part in speech:
+        await npcs.ensure(session, campaign.id, part["speaker"])
     assistant = Message(
-        campaign_id=campaign.id, role="assistant", content=strip_mechanics("\n".join(text_parts)), cards=cards
+        campaign_id=campaign.id,
+        role="assistant",
+        content=strip_mechanics("\n".join(text_parts)),
+        cards=cards,
+        speech=speech,
     )
     session.add(assistant)
     await session.commit()
     yield {
         "type": "done",
         "message_id": assistant.id,
-        "character": character_sheet(character, campaign.system, row5e.state if row5e else None),
+        "speakers": list(dict.fromkeys(part["speaker"] for part in speech)),
+        "character": world_flags(
+            character_sheet(character, campaign.system, row5e.state if row5e else None), campaign
+        ),
     }
 
     try:
