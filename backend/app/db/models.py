@@ -25,7 +25,8 @@ class Character(Base):
     __tablename__ = "characters"
 
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
-    campaign_id: Mapped[int] = mapped_column(ForeignKey("campaigns.id"), unique=True, index=True)
+    campaign_id: Mapped[int] = mapped_column(ForeignKey("campaigns.id"), index=True)
+    user_id: Mapped[int | None] = mapped_column(Integer, default=None)
     name: Mapped[str] = mapped_column(String(40))
     archetype: Mapped[str] = mapped_column(String(20))
     backstory: Mapped[str] = mapped_column(Text, default="")
@@ -51,7 +52,19 @@ class Campaign(Base):
     system: Mapped[str] = mapped_column(String(10), default="demo", server_default="demo")
     story: Mapped[str] = mapped_column(Text, default="", server_default="")
     dm_secret: Mapped[str] = mapped_column(Text, default="", server_default="")
+    invite_code: Mapped[str | None] = mapped_column(String(16), default=None)
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+
+
+class CampaignMember(Base):
+    """A guest of a shared campaign (the owner is campaigns.user_id)."""
+
+    __tablename__ = "campaign_members"
+    __table_args__ = (UniqueConstraint("campaign_id", "user_id"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    campaign_id: Mapped[int] = mapped_column(ForeignKey("campaigns.id"), index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
 
 
 class Character5e(Base):
@@ -86,6 +99,7 @@ class Message(Base):
     role: Mapped[str] = mapped_column(String(10))
     content: Mapped[str] = mapped_column(Text)
     cards: Mapped[list] = mapped_column(JSON, default=list)
+    author: Mapped[str | None] = mapped_column(String(40), default=None)
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
 
 

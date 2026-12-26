@@ -552,7 +552,7 @@ async def execute_tool(
             if hit:
                 damage = roll_dice(enemy["damage"]).total * (2 if kept == 20 else 1)
                 character.hp = max(0, character.hp - damage)
-            if character.hp <= 0:
+            if character.hp <= 0 and not combat.state.get("party"):
                 restore_character(character, combat.snapshot)
                 await session.delete(combat)
                 data = {

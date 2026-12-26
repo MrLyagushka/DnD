@@ -72,10 +72,26 @@ def _add_campaign_columns(sync_conn) -> None:
             sync_conn.execute(text("ALTER TABLE campaigns ADD COLUMN dm_secret TEXT NOT NULL DEFAULT ''"))
 
 
+def _add_party_columns(sync_conn) -> None:
+    """Multiplayer columns; drops the unique index "one character per campaign"."""
+    insp = inspect(sync_conn)
+    tables = insp.get_table_names()
+    wanted = {"campaigns": "invite_code VARCHAR(16)", "characters": "user_id INTEGER", "messages": "author VARCHAR(40)"}
+    for table, column in wanted.items():
+        if table in tables and column.split()[0] not in {c["name"] for c in insp.get_columns(table)}:
+            sync_conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {column}"))
+    if "characters" in tables:
+        for index in insp.get_indexes("characters"):
+            if index["column_names"] == ["campaign_id"] and index["unique"]:
+                sync_conn.execute(text(f'DROP INDEX "{index["name"]}"'))
+                sync_conn.execute(text("CREATE INDEX ix_characters_campaign_id ON characters (campaign_id)"))
+
+
 async def init_db(engine: AsyncEngine) -> None:
     """Create missing tables; migrate the legacy single-game schema once if detected."""
     async with engine.begin() as conn:
         await conn.run_sync(_rename_legacy)
         await conn.run_sync(_add_campaign_columns)
+        await conn.run_sync(_add_party_columns)
         await conn.run_sync(Base.metadata.create_all)
         await conn.run_sync(_copy_legacy)

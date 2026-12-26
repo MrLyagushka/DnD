@@ -1,7 +1,7 @@
 """Telegram bot handlers: commands, Web App button and Stars donations."""
 
 from aiogram import F, Router
-from aiogram.filters import Command, CommandStart
+from aiogram.filters import Command, CommandObject, CommandStart
 from aiogram.types import (
     CallbackQuery,
     InlineKeyboardButton,
@@ -20,6 +20,14 @@ from app.config import Settings
 def build_router(settings: Settings, sessionmaker: async_sessionmaker) -> Router:
     """Build the command router bound to the given settings and DB session factory."""
     router = Router(name="commands")
+
+    @router.message(CommandStart(deep_link=True, magic=F.args.startswith("join_")))
+    async def cmd_join(message: Message, command: CommandObject) -> None:
+        url = f"https://{settings.domain}/?join={command.args[5:]}"
+        keyboard = InlineKeyboardMarkup(
+            inline_keyboard=[[InlineKeyboardButton(text="⚔️ Присоединиться", web_app=WebAppInfo(url=url))]]
+        )
+        await message.answer(text="Тебя пригласили в совместную игру!", reply_markup=keyboard)
 
     @router.message(CommandStart())
     async def cmd_start(message: Message) -> None:

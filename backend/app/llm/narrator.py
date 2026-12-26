@@ -9,15 +9,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.game import character_sheet
 from app.db.models import Campaign, Character, Character5e, Combat, Message, WorldFact
+from app.game.party import party_characters, party_prompt, party_tool, party_tools
 from app.llm.guards import spell_requested
 from app.llm.prompts import INTRO_INSTRUCTION, INTRO_TEXT, build_system_prompt
 from app.llm.sanitize import StreamSanitizer, strip_mechanics
 from app.llm.tools import (
     cards_summary,
-    execute_tool,
     tool_call_message,
     tool_result_message,
-    tools_for,
 )
 from app.memory.summarizer import RAW_WINDOW, fit_prompt_budget, maintain_memory, memory_block
 
@@ -45,6 +44,8 @@ async def _history_messages(session: AsyncSession, campaign_id: int) -> tuple[li
         content = strip_mechanics(row.content)
         if row.role == "assistant" and row.cards:
             recaps.append(cards_summary(row.cards))
+        if row.role == "user" and row.author and content != INTRO_TEXT:
+            content = f"{row.author}: {content}"
         messages.append({"role": row.role, "content": content})
     return messages, recaps[-5:]
 
@@ -97,25 +98,30 @@ async def run_turn(
         story=campaign.story,
         dm_secret=campaign.dm_secret,
     )
+    party = await party_characters(session, campaign)
+    multiplayer = len(party) > 1
+    if multiplayer:
+        system += "\n\n" + await party_prompt(session, character, party)
     if recaps:
         system += "\n\nЖурнал механики прошлых ходов (служебный, уже применён кодом; в ответ не копируй):\n"
         system += "\n".join(f"- {r}" for r in recaps)
-    user_content = INTRO_INSTRUCTION if is_intro else user_text
+    user_content = INTRO_INSTRUCTION if is_intro else (f"{character.name}: {user_text}" if multiplayer else user_text)
     messages = fit_prompt_budget(
         [{"role": "system", "content": system}, *history, {"role": "user", "content": user_content}]
     )
 
-    session.add(Message(campaign_id=campaign.id, role="user", content=user_text))
+    session.add(Message(campaign_id=campaign.id, role="user", content=user_text,
+                        author=character.name if multiplayer else None))
     await session.commit()
 
     cards: list[dict] = []
     text_parts: list[str] = []
-    tool_names = {t["function"]["name"] for t in tools_for(campaign.system)}
+    tool_names = {t["function"]["name"] for t in party_tools(campaign.system, multiplayer)}
     spell_cast = spell_refused = False
     for round_no in range(MAX_TOOL_ROUNDS + 1):
         kwargs: dict = {"model": model, "messages": messages, "stream": True}
         if round_no < MAX_TOOL_ROUNDS:
-            kwargs["tools"] = tools_for(campaign.system)
+            kwargs["tools"] = party_tools(campaign.system, multiplayer)
         stream = await llm.chat.completions.create(**kwargs)
         sanitizer = StreamSanitizer(tool_names if round_no < MAX_TOOL_ROUNDS else None)
         round_text: list[str] = []
@@ -178,7 +184,7 @@ async def run_turn(
             elif name == "player_attack" and (spell_refused or (magic_attack and not spell_cast)):
                 result, card = {"error": "магическая атака — только после cast_spell по заявке игрока"}, None
             else:
-                result, card = await execute_tool(name, args, character, campaign, session)
+                result, card = await party_tool(name, args, character, campaign, session, party)
                 spell_cast = spell_cast or (name == "cast_spell" and card is not None)
             if card is not None:
                 cards.append(card)

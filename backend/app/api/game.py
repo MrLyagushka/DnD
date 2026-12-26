@@ -12,6 +12,7 @@ from app.api.deps import SessionDep, UserDep, get_active_campaign, get_active_ch
 from app.api.slots import MAX_SLOTS
 from app.api.story import take_pending_secret
 from app.db.models import Campaign, Character, Character5e, User
+from app.game.party import party_characters
 from app.game.combat import xp_to_next
 from app.game.dice import DiceError, roll_check, roll_dice
 from app.game.rules import ABILITIES, ARCHETYPES, DIFFICULTIES, ability_modifier, new_character
@@ -257,7 +258,12 @@ async def create_character(body: CharacterCreate, user: UserDep, session: Sessio
     if campaign is not None:
         if await _get_character(user, session) is not None:
             raise HTTPException(status_code=409, detail="персонаж уже создан")
-        campaign.system = body.system
+        others = await party_characters(session, campaign)
+        if any(c.name.casefold() == fields["name"].casefold() for c in others):
+            raise HTTPException(status_code=409, detail="это имя уже занято в партии")
+        if campaign.user_id != user.id and body.system != campaign.system:
+            raise HTTPException(status_code=422, detail="у кампании другая система правил")
+        campaign.system = campaign.system if others else body.system
     else:
         count = (await session.execute(select(func.count(Campaign.id)).where(Campaign.user_id == user.id))).scalar_one()
         if count >= MAX_SLOTS:
@@ -266,12 +272,13 @@ async def create_character(body: CharacterCreate, user: UserDep, session: Sessio
         session.add(campaign)
         await session.flush()
         await set_active_campaign(user, campaign.id, session)
-    character = Character(campaign_id=campaign.id, **fields)
+    character = Character(campaign_id=campaign.id, user_id=user.id, **fields)
     story = body.story.strip()
     secret = take_pending_secret(user.id)
-    campaign.story = story
-    campaign.dm_secret = secret if story else ""
-    campaign.name = body.story_title.strip() or body.name
+    if campaign.user_id == user.id:  # гость не меняет завязку
+        campaign.story = story
+        campaign.dm_secret = secret if story else ""
+        campaign.name = body.story_title.strip() or body.name
     session.add(character)
     await session.flush()
     if body.system == "5e":

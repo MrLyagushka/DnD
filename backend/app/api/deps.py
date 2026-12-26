@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.auth import AuthError, validate_init_data
 from app.db.models import Campaign, Character, User, UserSettings
+from app.game.party import is_member, user_character
 
 
 async def get_session(request: Request) -> AsyncIterator[AsyncSession]:
@@ -69,7 +70,7 @@ async def get_active_campaign(user: User, session: AsyncSession) -> Campaign | N
     row = await get_user_settings(user, session)
     if row.active_campaign_id is not None:
         campaign = await session.get(Campaign, row.active_campaign_id)
-        if campaign is not None and campaign.user_id == user.id:
+        if campaign is not None and await is_member(session, user.id, campaign):
             return campaign
     campaign = (
         await session.execute(select(Campaign).where(Campaign.user_id == user.id).order_by(Campaign.id.desc()).limit(1))
@@ -84,4 +85,4 @@ async def get_active_character(user: User, session: AsyncSession) -> Character |
     campaign = await get_active_campaign(user, session)
     if campaign is None:
         return None
-    return (await session.execute(select(Character).where(Character.campaign_id == campaign.id))).scalar_one_or_none()
+    return await user_character(session, user.id, campaign)

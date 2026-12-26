@@ -360,6 +360,24 @@ function Chat({ sheet, onSheetUpdate }: ChatProps) {
     [onSheetUpdate, playMessage, scrollToEnd, sheet],
   )
 
+  // чужие ходы: раз в 4 с проверяем, появилось ли новое сообщение
+  const lastId = messages.length ? messages[messages.length - 1].id : 0
+  useEffect(() => {
+    if (!sheet || !loaded || busy) return
+    const timer = window.setInterval(() => {
+      if (document.hidden) return
+      api<{ id: number }>('/api/game/last')
+        .then(async ({ id }) => {
+          if (id === lastId) return
+          const history = await api<HistoryResponse>('/api/game/history')
+          setMessages(history.messages)
+          onSheetUpdate(await api<CharacterSheet>('/api/character'))
+        })
+        .catch(() => {})
+    }, 4000)
+    return () => window.clearInterval(timer)
+  }, [sheet, loaded, busy, lastId, onSheetUpdate])
+
   useEffect(() => {
     if (!sheet) {
       setLoaded(true)
@@ -411,7 +429,7 @@ function Chat({ sheet, onSheetUpdate }: ChatProps) {
             {m.cards.map((card, i) => (
               <CardView key={i} card={card} />
             ))}
-            <p className="chat-text">{m.content}</p>
+            <p className="chat-text">{m.author ? `${m.author}: ${m.content}` : m.content}</p>
             {m.role === 'assistant' && voiceStatus?.tts_enabled && (
               <button
                 type="button"

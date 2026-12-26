@@ -17,6 +17,7 @@ from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 import app.db.models  # noqa: F401  — регистрирует таблицы в Base.metadata
+from app.api.party import router as party_router
 from app.api.auth import AuthError, validate_init_data
 from app.api.chat import router as chat_router
 from app.api.donate import router as donate_router
@@ -77,6 +78,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             response.headers["Cache-Control"] = "no-cache"
         return response
 
+    app.state.turn_locks = {}
+    app.include_router(party_router)
     app.include_router(game_router)
     app.include_router(chat_router)
     app.include_router(slots_router)

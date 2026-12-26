@@ -193,6 +193,7 @@ export type GameCard =
   | { kind: 'rest'; rest: 'short' | 'long'; healed?: number; hit_dice_left: number; hp: number; max_hp: number }
 
 export interface ChatMessage {
+  author?: string | null
   id: number
   role: 'user' | 'assistant'
   content: string
@@ -213,6 +214,7 @@ export interface SlotCharacter {
 }
 
 export interface SlotInfo {
+  owner: boolean
   id: number
   name: string
   active: boolean

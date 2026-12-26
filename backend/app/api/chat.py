@@ -1,5 +1,6 @@
 """Chat API: SSE game turns and history (narrator model comes from .env)."""
 
+import asyncio
 import json
 from collections.abc import AsyncIterator
 
@@ -50,17 +51,23 @@ async def turn(body: TurnRequest, request: Request, user: UserDep, session: Sess
 
     async def event_stream() -> AsyncIterator[str]:
         # Own session: the dependency's session may close before streaming ends.
-        async with sessionmaker() as stream_session:
-            stream_character = await stream_session.get(Character, character_id)
-            stream_campaign = await stream_session.get(Campaign, campaign_id)
-            try:
-                async for event in run_turn(
-                    stream_session, stream_campaign, stream_character, text, llm, model, settings.economy_model
-                ):
-                    yield f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
-            except Exception as exc:
-                await stream_session.rollback()
-                yield f"data: {json.dumps({'type': 'error', 'detail': str(exc)}, ensure_ascii=False)}\n\n"
+        lock = request.app.state.turn_locks.setdefault(campaign_id, asyncio.Lock())
+        if lock.locked():
+            busy = {"type": "error", "detail": "рассказчик отвечает другому игроку — повтори чуть позже"}
+            yield f"data: {json.dumps(busy, ensure_ascii=False)}\n\n"
+            return
+        async with lock:
+            async with sessionmaker() as stream_session:
+                stream_character = await stream_session.get(Character, character_id)
+                stream_campaign = await stream_session.get(Campaign, campaign_id)
+                try:
+                    async for event in run_turn(
+                        stream_session, stream_campaign, stream_character, text, llm, model, settings.economy_model
+                    ):
+                        yield f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
+                except Exception as exc:
+                    await stream_session.rollback()
+                    yield f"data: {json.dumps({'type': 'error', 'detail': str(exc)}, ensure_ascii=False)}\n\n"
 
     return StreamingResponse(
         event_stream(),
@@ -85,6 +92,7 @@ async def history(user: UserDep, session: SessionDep) -> dict:
             {
                 "id": m.id,
                 "role": m.role,
+                "author": m.author,
                 "content": strip_mechanics(m.content),
                 "cards": m.cards,
                 "created_at": m.created_at.isoformat(),
@@ -92,3 +100,13 @@ async def history(user: UserDep, session: SessionDep) -> dict:
             for m in rows
         ]
     }
+
+
+@router.get("/last")
+async def last_message(user: UserDep, session: SessionDep) -> dict:
+    """Id of the newest message: cheap polling for other players' turns."""
+    campaign = await get_active_campaign(user, session)
+    if campaign is None:
+        return {"id": 0}
+    query = select(Message.id).where(Message.campaign_id == campaign.id).order_by(Message.id.desc()).limit(1)
+    return {"id": (await session.execute(query)).scalar_one_or_none() or 0}

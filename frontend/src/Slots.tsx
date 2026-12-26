@@ -45,9 +45,19 @@ function Slots({ onOpen }: Props) {
     }
   }
 
+  const invite = async (id: number) => {
+    setError('')
+    try {
+      const { link } = await api<{ link: string }>(`/api/slots/${id}/invite`, { method: 'POST' })
+      window.prompt('Отправь эту ссылку другу', link)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Не удалось создать приглашение')
+    }
+  }
+
   const remove = async (id: number) => {
     const slot = data?.slots.find((s) => s.id === id)
-    if (!window.confirm(`Удалить игру «${slot?.name ?? id}» целиком? Персонаж, история и журнал мира исчезнут навсегда.`)) return
+    if (!window.confirm(slot && !slot.owner ? 'Выйти из совместной игры?' : `Удалить игру «${slot?.name ?? id}» целиком? Персонаж, история и журнал мира исчезнут навсегда.`)) return
     setBusy(true)
     setError('')
     try {
@@ -82,6 +92,11 @@ function Slots({ onOpen }: Props) {
               <button type="button" className="btn" disabled={busy || slot.active} onClick={() => void select(slot.id)}>
                 {slot.active ? '✓ активна' : '▶ Играть'}
               </button>
+              {slot.owner && (
+                <button type="button" className="btn" disabled={busy} onClick={() => void invite(slot.id)} title="Пригласить">
+                  🔗
+                </button>
+              )}
               <button type="button" className="btn slot-delete" disabled={busy} onClick={() => void remove(slot.id)} title="Удалить игру">
                 🗑
               </button>

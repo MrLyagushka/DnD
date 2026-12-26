@@ -52,15 +52,21 @@ function App() {
       setScreen('outside')
       return
     }
-    Promise.all([api<CharacterSheet>('/api/character').catch((err: unknown) => {
-      if (err instanceof ApiError && err.status === 404) return null
-      throw err
-    }), api<Rules>('/api/rules'), api<SlotsResponse>('/api/slots')])
+    const code = new URLSearchParams(window.location.search).get('join')
+    const joined = code
+      ? api(`/api/join/${encodeURIComponent(code)}`, { method: 'POST' }).then(() =>
+          window.history.replaceState(null, '', window.location.pathname + window.location.hash))
+      : Promise.resolve()
+    joined
+      .then(() => Promise.all([api<CharacterSheet>('/api/character').catch((err: unknown) => {
+        if (err instanceof ApiError && err.status === 404) return null
+        throw err
+      }), api<Rules>('/api/rules'), api<SlotsResponse>('/api/slots')]))
       .then(([character, rulesData, slotsData]) => {
         setRules(rulesData)
         setSheet(character)
         setCampaignId(slotsData.slots.find((s) => s.active)?.id ?? null)
-        setScreen('game')
+        setScreen(code && !character ? 'create' : 'game')
       })
       .catch((err: Error) => {
         setError(err.message)
