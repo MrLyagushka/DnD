@@ -10,6 +10,8 @@
 }
 
 * {
+  /* без голубой подсветки элементов при касании (Android/iOS WebView) */
+  -webkit-tap-highlight-color: transparent;
   box-sizing: border-box;
 }
 
@@ -857,4 +859,18 @@ input[type='range'] {
   .card {
     animation: none;
   }
+}
+
+/* обводка только при управлении с клавиатуры, не после тапа */
+button:focus:not(:focus-visible),
+label:focus:not(:focus-visible),
+summary:focus:not(:focus-visible),
+[role='button']:focus:not(:focus-visible) {
+  outline: none;
+}
+
+/* долгий тап по кнопке не выделяет её текст синим */
+button {
+  -webkit-user-select: none;
+  user-select: none;
 }
